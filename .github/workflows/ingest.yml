@@ -1,0 +1,64 @@
+name: AdLens PK Scheduled Ad Ingestion
+
+on:
+  schedule:
+    # Run every 8 hours (01:00, 09:00, 17:00 UTC) — keeps Supabase warm & grows DB continuously
+    - cron: "0 1,9,17 * * *"
+  workflow_dispatch:
+    inputs:
+      industries:
+        description: "Comma-separated canonical industries (leave blank for all 8)"
+        required: false
+        default: "fashion,electronics,beauty_health,food_beverage,real_estate,education,home_living,general"
+      queries_per_industry:
+        description: "Search seed queries per industry"
+        required: false
+        default: "2"
+      max_per_query:
+        description: "Max raw ads intercepted per query"
+        required: false
+        default: "30"
+
+concurrency:
+  group: adlens-pk-ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install pipeline dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pydantic pydantic-settings playwright requests python-dotenv
+
+      - name: Install Playwright Chromium
+        run: playwright install --with-deps chromium
+
+      - name: Run zero-garbage Meta GraphQL ingestion
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          META_STORAGE_STATE_B64: ${{ secrets.META_STORAGE_STATE_B64 }}
+          PIPELINE_HEADLESS: "true"
+        run: |
+          INDUSTRIES="${{ github.event.inputs.industries || 'fashion,electronics,beauty_health,food_beverage,real_estate,education,home_living,general' }}"
+          QPI="${{ github.event.inputs.queries_per_industry || '2' }}"
+          MPQ="${{ github.event.inputs.max_per_query || '30' }}"
+          python -m pipeline.run_ingest \
+            --industries "$INDUSTRIES" \
+            --queries-per-industry "$QPI" \
+            --max-per-query "$MPQ"

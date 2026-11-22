@@ -1,0 +1,111 @@
+import type { VercelRequest, VercelResponse } from '@vercel/node'
+import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
+import { formatPkr, getMonogram, INDUSTRY_LABELS } from './_lib/analytics.js'
+
+interface BrandViewRow {
+  page_id: string
+  page_name: string
+  page_url: string | null
+  primary_industry: string
+  page_like_count: number | null
+  active_ads_count: number
+  total_ads_seen: number
+  max_variants: number
+  first_seen_at: string
+  last_seen_at: string
+  avg_days_active: number | null
+  cod_pct: number | null
+  whatsapp_pct: number | null
+  median_pkr: number | null
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method !== 'GET') {
+    return res.status(405).json({ error: 'Method not allowed' })
+  }
+
+  try {
+    // Brand detail mode: /api/brands?page_id=<id>
+    const pageId = typeof req.query.page_id === 'string' ? req.query.page_id.trim() : ''
+    if (pageId) {
+      const [{ data: brandRows }, { data: brandAds }] = await Promise.all([
+        sbFetch<BrandViewRow[]>('v_brand_intelligence', {
+          params: { select: '*', page_id: `eq.${pageId}`, limit: 1 },
+        }),
+        sbFetch<Array<Record<string, unknown>>>('ads', {
+          params: {
+            select: 'ad_archive_id,ad_copy,headline,media_type,media_thumb_url,primary_cta,is_active,days_active,collation_count,price_pkr,has_cod,has_whatsapp,hook_type,language,start_date',
+            page_id: `eq.${pageId}`,
+            order: 'is_active.desc,days_active.desc.nullslast',
+            limit: 40,
+          },
+        }),
+      ])
+
+      if (!brandRows || !brandRows.length) {
+        return res.status(404).json({ error: 'Brand not found' })
+      }
+      const b = brandRows[0]
+      setCorsAndCache(res, 60)
+      return res.status(200).json({
+        brand: {
+          page_id: b.page_id,
+          name: b.page_name,
+          initials: getMonogram(b.page_name),
+          page_url: b.page_url,
+          industry_slug: b.primary_industry,
+          industry: INDUSTRY_LABELS[b.primary_industry] ?? b.primary_industry,
+          page_like_count: b.page_like_count,
+          ads: b.active_ads_count,
+          total_ads: b.total_ads_seen,
+          variants: b.max_variants || 1,
+          avg_days: Math.round(Number(b.avg_days_active || 0)),
+          cod_pct: Math.round(Number(b.cod_pct || 0)),
+          whatsapp_pct: Math.round(Number(b.whatsapp_pct || 0)),
+          median_price: formatPkr(b.median_pkr),
+          momentum: b.active_ads_count >= 5 || b.max_variants >= 4 ? 'Scaling' : 'Steady',
+        },
+        ads: brandAds ?? [],
+      })
+    }
+
+    // Directory list mode
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : ''
+    const industry = typeof req.query.industry === 'string' && req.query.industry !== 'all' ? req.query.industry : ''
+    const limit = Math.min(100, Math.max(10, Number(req.query.limit) || 50))
+
+    const params: Record<string, string | number | undefined> = {
+      select: '*',
+      order: 'active_ads_count.desc,max_variants.desc',
+      limit,
+    }
+    if (industry) params.primary_industry = `eq.${industry}`
+    if (q) {
+      const safe = q.replace(/[(),]/g, ' ').trim()
+      if (safe) params.page_name = `ilike.*${safe}*`
+    }
+
+    const { data } = await sbFetch<BrandViewRow[]>('v_brand_intelligence', { params })
+    const items = (data ?? []).map((b) => ({
+      page_id: b.page_id,
+      name: b.page_name,
+      initials: getMonogram(b.page_name),
+      industry_slug: b.primary_industry,
+      industry: INDUSTRY_LABELS[b.primary_industry] ?? b.primary_industry,
+      ads: b.active_ads_count,
+      total_ads: b.total_ads_seen,
+      variants: b.max_variants || 1,
+      avg_days: Math.round(Number(b.avg_days_active || 0)),
+      cod_pct: Math.round(Number(b.cod_pct || 0)),
+      whatsapp_pct: Math.round(Number(b.whatsapp_pct || 0)),
+      median_price: formatPkr(b.median_pkr),
+      momentum: b.active_ads_count >= 5 || b.max_variants >= 4 ? 'Scaling' : 'Steady',
+    }))
+
+    setCorsAndCache(res, 60)
+    return res.status(200).json({ items, total: items.length })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unexpected server error'
+    return res.status(500).json({ error: message })
+  }
+}

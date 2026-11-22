@@ -1,92 +1,77 @@
-# AdLens PK — Pakistani Ad Intelligence Engine
+# AdLens PK v2 — Pakistani Longitudinal Ad Intelligence Engine
 
-Pakistan's first longitudinal ad intelligence engine. Scrapes real Pakistani Facebook ads, stores them historically, and surfaces competitive intelligence for local marketers and SMEs.
+Pakistan's zero-garbage longitudinal Meta Ad Library intelligence platform built for Pakistani D2C founders, e-commerce brands, and performance marketers.
 
-## The Problem
+Tracks **Cash on Delivery (COD)**, **Open-Parcel trust signals**, **Click-to-WhatsApp funnels**, **PKR price psychology**, **Urdu / Roman-Urdu vernacular hooks**, **Hijri & local retail seasonality**, and **true 30+ day creative survival** over time.
 
-Pakistani brand owners spend Rs. 50,000+ per month on Facebook ads with zero visibility into what competitors are doing. Global tools like BigSpy and AdSpy cost $150-300/month and have no understanding of Pakistani commercial mechanics — Cash on Delivery, PKR pricing, WhatsApp CTAs, or Roman-Urdu copy.
+---
 
-## What AdLens PK Does
+## Architecture ($0/Month Production Stack)
 
-- Scrapes Facebook Ad Library in real-time with card-by-card visual extraction
-- Stores Pakistani ad data historically — the database compounds over time
-- Extracts Pakistan-specific signals: COD prevalence, PKR price bands, WhatsApp CTA rates
-- Surfaces competitive intelligence: which hook types win, which brands are most active, what ad patterns survive longest
-- Runs on a 6-hour automated schedule — data grows without manual intervention
-
-## Current Database
-
-- 3,073+ real Pakistani ads tracked
-- 14 industries covered: Fashion, Electronics, Real Estate, Food, Health, Education, Home, General and more
-- Top advertiser: PhoneCase Pakistan
-- Most active industry: Fashion (848 ads)
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Desktop UI | PyQt6 |
-| Web Scraping | Playwright (card-by-card visual extraction) |
-| Database | SQLite with SQLAlchemy ORM |
-| ML Pipeline | scikit-learn (GradientBoosting + TF-IDF) |
-| AI Briefs | Google Gemini |
-| Scheduling | APScheduler (6-hour automated pulls) |
-| Market Data | Kaggle Pakistan Ecommerce Dataset (521k transactions) |
-| CLI | Python argparse with colorama |
-
-## How to Run
-
-```bash
-git clone https://github.com/Muhammad-Kamal-Asif/adlens-pk.git
-cd adlens-pk
-pip install -r requirements.txt
-playwright install chromium
-cp .env.example .env
-# Add your GEMINI_API_KEY to .env
-python main.py
+```text
+[GitHub Actions Cron (every 8h)]
+   └─► pipeline/ (Headless Playwright + Meta GraphQL Interceptor + PK Quality Gate)
+          └─► Supabase PostgreSQL (brands, ads, ad_snapshots, scrape_runs, ai_briefs)
+                                       ▲
+[Vercel Hobby (FREE)]                  │
+   └─► web/ (Vite + React 19 Figma Pro UI + 6 Vercel Serverless /api/*.ts + Gemini 2.5 Flash)
 ```
 
-The app opens as a desktop window with 3,073 pre-collected Pakistani ads ready to explore.
+### Key Documents
+- [`architecture.md`](./architecture.md) — System topology, PostgreSQL schema, RLS policies, and API contracts
+- [`rule.md`](./rule.md) — Hard engineering, zero-garbage ingestion, security, and AI/ML honesty guardrails
+- [`phase-doc.md`](./phase-doc.md) — Phased execution roadmap & exit criteria
+- [`design.md`](./design.md) — Editorial Intelligence Terminal design system, 6-page IA, and Figma Pro prompt
+- [`memory.md`](./memory.md) — Persistent decision log, v1->v2 audit benchmarks, and Meta GraphQL discoveries
 
-## Key Features
+---
 
-**Home Dashboard** — Live market view with 3,073 ads, industry distribution charts, COD adoption rates, top performing brands
+## Core Intelligence Views (`web/`)
 
-**Live Collection** — Watch the scraper run in real-time. Each Facebook ad card glows green as it is extracted. Supports parallel collection across 4 industries simultaneously.
+1. **Market Pulse** — Live Pakistani KPIs, 7D/30D/90D longitudinal volume, top scaling brands, industry share, balanced 8-type hook psychology, and language/WhatsApp checkout splits.
+2. **Ad Explorer** — Multi-facet searchable library (industry, active status, 30d+ survivors, COD, WhatsApp, Free Delivery, language, media format) + Slide-Over Ad Detail Drawer with snapshot timeline and direct Meta Ad Library link.
+3. **Winning Patterns & PKR Pricing** — Survivor lift analytics (COD lift, WhatsApp vs Website survival, whitespace hook opportunities) + 6-band PKR distribution & interactive **Price Positioning Checker**.
+4. **Brands** — Tracked Pakistani advertiser directory + clickable Brand Detail Drawer with creative gallery and commercial signals.
+5. **Ad Copy Lab** — Honest `statistical_v1` Copy Grader benchmarked against live category survivors + **Gemini 2.5 Flash** Tactical Playbook (cached 6h in Supabase).
+6. **Pipeline Health** — Transparent live audit of scheduled GitHub Actions runs, dataset growth, acceptance rate, and Quality Gate rejection breakdown.
 
-**Winning Formula** — Per-industry analysis of what makes ads run longer: hook types, CTA patterns, COD usage, price ranges
+---
 
-**Price Intelligence** — PKR price band analysis across industries with your price positioning checker
+## Quick Setup
 
-**WhatsApp Intel** — Tracks WhatsApp CTA adoption by industry — critical for Pakistani D2C brands
+### 1. Supabase Database
+Create a free project at [supabase.com](https://supabase.com) and run the 3 SQL migrations in order via the **SQL Editor**:
+1. `supabase/migrations/001_initial_schema.sql`
+2. `supabase/migrations/002_analytics_views.sql`
+3. `supabase/migrations/003_grants.sql`
 
-**Ad Copy Grader** — Score your own ad copy against market patterns
+### 2. Automated Ingestion (GitHub Actions)
+Add repository secrets in **Settings -> Secrets and variables -> Actions**:
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `GEMINI_API_KEY` (optional)
 
-**Competitor Watchlist** — Track specific brands and get alerted when they launch new ads
+`.github/workflows/ingest.yml` runs automatically every 8 hours (and can be triggered manually via **Actions -> Run workflow**).
 
-**ML Training Center** — Local model trains on your data and improves as the database grows
+To run locally:
+```bash
+cp .env.example .env
+pip install pydantic pydantic-settings playwright requests python-dotenv
+playwright install chromium
+python -m pipeline.run_ingest --industries fashion,electronics,beauty_health --queries-per-industry 2
+```
 
-**CLI Mode** — Full command-line interface: fetch, analyze, grade, train, status commands
+### 3. Deploy Web App on Vercel
+1. Import this repository in **Vercel**.
+2. Set **Root Directory** to `web`.
+3. Add Environment Variables:
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `SUPABASE_SERVICE_ROLE_KEY`
+   - `GEMINI_API_KEY`
+4. Deploy — Vercel builds the Vite UI and mounts all 6 Serverless Functions under `/api/*` automatically.
 
-## Intelligence Pages
-
-1. Home — Live market dashboard
-2. Live Collection — Real-time scraper with visual card glow
-3. Winning Formula — What makes ads survive
-4. Market Overview — Campaign metrics after generating a report
-5. Offer Matrix — COD, pricing, CTA analysis
-6. Hook Psychology — Psychological angle breakdown
-7. Strategy Playbook — AI-generated creative brief
-8. Price Intelligence — PKR price band analysis
-9. WhatsApp Intel — WhatsApp CTA adoption
-10. Trend Tracker — Longitudinal trend analysis
-11. Trend Velocity — Market momentum indicators
-12. Ad Grader — Score your own copy
-13. Brand Profile — Deep dive into any brand
-14. ML Training — Local model management
-15. Watchlist — Competitor monitoring
-16. Report History — Browse past reports
+---
 
 ## Built by
-
-Muhammad Kamal — BBA Student, University of Sargodha
+Muhammad Kamal — University of Sargodha

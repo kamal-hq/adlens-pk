@@ -1,45 +1,56 @@
-﻿# Byte-compiled / optimized / DLL files
+﻿# Python
 __pycache__/
 *.py[cod]
 *.pyc
-
-# Environment variables
-.env
-.env*.local
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
 
 # Virtual environments
 venv/
 .venv/
 env/
 
-# Databases (keep adlens_local.db tracked as seed data)
+# Node / Next.js / Vercel (web/)
+node_modules/
+.next/
+out/
+.vercel/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env*.local
+browser_state.json
+**/browser_state.json
+
+# Local Databases & Heavy Binary/Data Bloat
 *.db
-!adlens_local.db
 *.sqlite
 *.sqlite3
-adlens.db
+*.pkl
+*.joblib
+*.jsonl
+src/data/kaggle/
+legacy/src/data/kaggle/
+*.csv
+!pipeline/tests/fixtures/*.csv
 
-# Test & coverage caches
-.pytest_cache/
-.coverage
-htmlcov/
-
-# Large data files
-src/data/kaggle/*.csv
-
-# Browser session state (cookies, auth tokens)
-src/data/browser_state.json
-
-# Images / screenshots
+# Presentation Decks, Raw Figma Export Copy & Debug Captures
+Design Ad Intelligence Dashboard/
+*.pptx
+*.pdf
 *.png
 *.jpg
-baseline*.png
-brand_profile_test.png
-trend_tracker_test.png
-
-# Debug / capture scripts
+!web/public/**/*.png
+!web/public/**/*.jpg
 capture_*.py
 take_screenshot.py
-
-# Qoder test databases
-.qoder_test*.db
