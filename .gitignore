@@ -50,7 +50,11 @@ Design Ad Intelligence Dashboard/
 *.pdf
 *.png
 *.jpg
+!web/public/*.png
+!web/public/*.jpg
+!web/public/*.svg
 !web/public/**/*.png
 !web/public/**/*.jpg
+!web/public/**/*.svg
 capture_*.py
 take_screenshot.py

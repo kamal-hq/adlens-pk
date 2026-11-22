@@ -83,12 +83,10 @@ Before starting the v2 revamp, we audited `adlens_local.db` (`3,298` total rows:
   - 355 intercepted -> **262 clean Pakistani ads inserted**, 93 rejected (`duplicate_content_hash`: 70, `low_pk_relevance`: 12, `duplicate_ad_id`: 10, `copy_too_short`: 1).
   - 100.0% real Meta IDs, 100.0% valid `days_active`, 43.9% WhatsApp funnels, 29.8% PKR prices, 22.5% COD.
   - Hardened `document.body?.scrollHeight` null-guard in `pipeline/scraper/graphql_client.py` after one transient empty-body load on `earbuds Pakistan COD`.
-- **Completed:**
+- **Completed (v2 LIVE IN PRODUCTION — 2026-11-22):**
   - Phase 0 Cleanup (`v1-desktop-archive` tag, `legacy/` isolation, clean v2 structure).
   - Phase 1 Zero-Garbage Pipeline (`pipeline/`, 7/7 offline `pytest`, live verification passed).
-  - Phase 2 Supabase Cloud DB + 12/12 RLS/grants validation + initial 262-ad live seed + `.github/workflows/ingest.yml` 8h cron ready.
-  - Phase 3 `web/` Frontend (Figma Pro UI preserved pixel-for-pixel) + 6 Vercel Serverless `/api/*.ts` routes built cleanly (`tsc --noEmit && vite build`, 0 errors, 3.70s).
-- **Next Up (User Launch Actions):**
-  1. Commit & push v2 revamp to GitHub -> triggers/enables the 8-hour `.github/workflows/ingest.yml` cron (can test via Actions -> Run workflow immediately).
-  2. Connect repo to **Vercel** with `Root Directory = web` and the 4 env vars (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`) -> live URL!
-  3. Phase 4 later: Supabase Auth for personal Watchlists + optional Gemini batch hook tagger + real longitudinal ML once 30d of `ad_snapshots` accumulate.
+  - Phase 2 Supabase Cloud DB + 12/12 RLS/grants validation + initial 262-ad live seed + GitHub Actions `.github/workflows/ingest.yml` 8h cron **verified live & passing**.
+  - Phase 3 `web/` Frontend (Figma Pro UI preserved pixel-for-pixel) + 6 Vercel Serverless `/api/*.ts` routes **deployed live on Vercel** + bespoke AdLens PK brand favicon (`favicon.svg`, `favicon.png`, `apple-touch-icon.png`) added.
+- **Future (Phase 4 — Optional):**
+  - Supabase Auth for personal Watchlists + optional Gemini batch hook tagger + real longitudinal ML once 30d of `ad_snapshots` accumulate.

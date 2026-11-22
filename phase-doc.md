@@ -81,7 +81,8 @@
   - `POST /api/lab` (`statistical_v1` Copy Grader + `@google/genai` Gemini 2.5 Flash Playbook with 6h `ai_briefs` caching)
   - `GET /api/pipeline` (Live `scrape_runs`, dataset growth, Quality Gate rejection breakdown)
 - [x] Wired all 6 Figma Pro views in `web/src/App.tsx` with loading skeletons, empty states, interactive drawers, and verified `tsc --noEmit && vite build` passes cleanly (0 errors, 3.70s build, 83 KB gzip)
-- [ ] Deploy `web/` to Vercel (Root Directory = `web`), configure env vars, and verify live production endpoints against seeded Supabase DB
+- [x] Deployed `web/` to Vercel (live production URL) & verified GitHub Actions 8-hour scheduled ingestion workflow runs cleanly
+- [x] Created bespoke AdLens PK brand favicon (`favicon.svg`, `favicon.png`, `apple-touch-icon.png`) matching the top-left editorial logo mark
 
 ### Exit Criteria
 - Live Vercel URL loads all 6 pages with real Supabase data and zero console/hydration errors.
