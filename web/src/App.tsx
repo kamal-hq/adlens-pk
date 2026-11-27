@@ -233,6 +233,7 @@ function CreativeFrame({
           src={ad.media_thumb_url!}
           alt={`${ad.monogram} ad creative`}
           loading="lazy"
+          referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
         />
       ) : (
@@ -660,7 +661,7 @@ function Explorer({ globalIndustry }: { globalIndustry: string }) {
               className="primaryButton full"
               href={selected.meta_library_url}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
             >
               View on Meta Ad Library <ExternalLink size={15} />
             </a>
