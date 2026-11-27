@@ -7,6 +7,7 @@ shadowing with the repo's `supabase/migrations/` directory and minimal CI deps.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -16,6 +17,8 @@ from pipeline.config import settings
 from pipeline.schemas import EnrichedAd, ScrapeRunSummary
 
 logger = logging.getLogger(__name__)
+
+_SAFE_AD_ID_RE = re.compile(r"^(?:\d{6,30}|dom_\d{6,30})$")
 
 
 class SupabaseRepository:
@@ -117,7 +120,7 @@ class SupabaseRepository:
         today_str = date.today().isoformat()
 
         # 1. Check which ad_archive_ids already exist so we track accurate new vs updated counts
-        all_ids = [ad.ad_archive_id for ad in ads]
+        all_ids = [ad.ad_archive_id for ad in ads if _SAFE_AD_ID_RE.match(ad.ad_archive_id)]
         existing_ids = set()
         chunk_size = 100
         for i in range(0, len(all_ids), chunk_size):
