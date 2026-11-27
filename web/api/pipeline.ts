@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
+import { sendServerError } from './_lib/validation.js'
 
 interface ScrapeRunRow {
   id: number
@@ -40,7 +41,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const [{ data: runs }, { count: totalCleanAds }, { data: dailyVol }] = await Promise.all([
       sbFetch<ScrapeRunRow[]>('scrape_runs', {
-        params: { select: '*', order: 'started_at.desc', limit: 20 },
+        params: {
+          select: 'id,started_at,finished_at,status,industries_targeted,raw_intercepted,accepted_count,inserted_new,updated_existing,rejected_count,rejection_breakdown',
+          order: 'started_at.desc',
+          limit: 20,
+        },
       }),
       sbFetch<Array<{ ad_archive_id: string }>>('ads', {
         params: { select: 'ad_archive_id', limit: 1 },
@@ -91,7 +96,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       rejection_breakdown: rejectionBreakdown,
     })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected server error'
-    return res.status(500).json({ error: message })
+    return sendServerError(res, 'pipeline', err)
   }
 }

@@ -1,6 +1,19 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
 import { formatPkr, getAccentForIndustry, getMonogram, HOOK_LABELS, INDUSTRY_LABELS } from './_lib/analytics.js'
+import {
+  ALLOWED_AD_SORTS,
+  ALLOWED_HOOKS,
+  ALLOWED_INDUSTRIES,
+  ALLOWED_LANGUAGES,
+  ALLOWED_MEDIA_TYPES,
+  isNumericMetaId,
+  sanitizeHttpUrl,
+  sanitizeSearchQuery,
+  sendServerError,
+  validateAllowlist,
+  validateSafeId,
+} from './_lib/validation.js'
 
 interface DbAd {
   ad_archive_id: string
@@ -53,14 +66,20 @@ function buildSignals(ad: DbAd): string[] {
 }
 
 function formatAdDto(ad: DbAd) {
+  const safeLink = sanitizeHttpUrl(ad.link_url, false)
+  const safeThumb = sanitizeHttpUrl(ad.media_thumb_url, true)
   let domain = ''
-  if (ad.link_url) {
+  if (safeLink) {
     try {
-      domain = new URL(ad.link_url).hostname.replace(/^www\./, '')
+      domain = new URL(safeLink).hostname.replace(/^www\./, '')
     } catch {
       domain = ''
     }
   }
+  const metaLibraryUrl = isNumericMetaId(ad.ad_archive_id)
+    ? `https://www.facebook.com/ads/library/?id=${encodeURIComponent(ad.ad_archive_id)}`
+    : 'https://www.facebook.com/ads/library/'
+
   return {
     id: ad.ad_archive_id,
     page_id: ad.page_id,
@@ -72,7 +91,7 @@ function formatAdDto(ad: DbAd) {
     is_active: ad.is_active,
     variants: ad.collation_count || 1,
     format: mapFormat(ad.media_type),
-    media_thumb_url: ad.media_thumb_url,
+    media_thumb_url: safeThumb,
     copy: ad.ad_copy,
     headline: ad.headline,
     price: formatPkr(ad.price_pkr),
@@ -80,14 +99,14 @@ function formatAdDto(ad: DbAd) {
     signals: buildSignals(ad),
     cta: ad.primary_cta || 'Learn More',
     whatsapp_number: ad.whatsapp_number,
-    link_url: ad.link_url,
+    link_url: safeLink,
     domain,
     language: ad.language,
     hook_type: ad.hook_type,
     start_date: ad.start_date,
     platforms: ad.publisher_platforms ?? [],
     accent: getAccentForIndustry(ad.industry),
-    meta_library_url: `https://www.facebook.com/ads/library/?id=${ad.ad_archive_id}`,
+    meta_library_url: metaLibraryUrl,
   }
 }
 
@@ -98,8 +117,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     // Detail mode: /api/ads?id=<ad_archive_id>
-    const singleId = typeof req.query.id === 'string' ? req.query.id.trim() : ''
-    if (singleId) {
+    if (req.query.id !== undefined) {
+      const singleId = validateSafeId(req.query.id)
+      if (!singleId) {
+        return res.status(400).json({ error: 'Invalid ad ID.' })
+      }
       const [{ data: adRows }, { data: snapshots }] = await Promise.all([
         sbFetch<DbAd[]>('ads', {
           params: { select: '*', ad_archive_id: `eq.${singleId}`, limit: 1 },
@@ -126,20 +148,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       })
     }
 
-    // Explorer list mode
-    const q = typeof req.query.q === 'string' ? req.query.q.trim() : ''
-    const industry = typeof req.query.industry === 'string' && req.query.industry !== 'all' ? req.query.industry : ''
+    // Explorer list mode (strictly allowlisted filters & sanitized search)
+    const q = sanitizeSearchQuery(req.query.q)
+    const industry = validateAllowlist(req.query.industry, ALLOWED_INDUSTRIES)
     const activeOnly = req.query.active !== 'false'
-    const minDays = Number(req.query.min_days) || 0
+    const minDays = Math.min(3650, Math.max(0, Math.floor(Number(req.query.min_days) || 0)))
     const cod = req.query.cod === 'true'
     const whatsapp = req.query.whatsapp === 'true'
     const freeDelivery = req.query.free_delivery === 'true'
-    const hook = typeof req.query.hook === 'string' && req.query.hook !== 'all' ? req.query.hook : ''
-    const lang = typeof req.query.lang === 'string' && req.query.lang !== 'all' ? req.query.lang : ''
-    const media = typeof req.query.media === 'string' && req.query.media !== 'all' ? req.query.media : ''
-    const sort = typeof req.query.sort === 'string' ? req.query.sort : 'days_desc'
-    const page = Math.max(1, Number(req.query.page) || 1)
-    const limit = Math.min(60, Math.max(6, Number(req.query.limit) || 24))
+    const hook = validateAllowlist(req.query.hook, ALLOWED_HOOKS)
+    const lang = validateAllowlist(req.query.lang, ALLOWED_LANGUAGES)
+    const media = validateAllowlist(req.query.media, ALLOWED_MEDIA_TYPES)
+    const sort = validateAllowlist(req.query.sort, ALLOWED_AD_SORTS) || 'days_desc'
+    const page = Math.min(200, Math.max(1, Math.floor(Number(req.query.page) || 1)))
+    const limit = Math.min(60, Math.max(6, Math.floor(Number(req.query.limit) || 24)))
     const offset = (page - 1) * limit
 
     const orderMap: Record<string, string> = {
@@ -164,10 +186,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (lang) params.language = `eq.${lang}`
     if (media) params.media_type = `eq.${media}`
     if (q) {
-      const safe = q.replace(/[(),]/g, ' ').trim()
-      if (safe) {
-        params.or = `(page_name.ilike.*${safe}*,ad_copy.ilike.*${safe}*,headline.ilike.*${safe}*)`
-      }
+      params.or = `(page_name.ilike.*${q}*,ad_copy.ilike.*${q}*,headline.ilike.*${q}*)`
     }
 
     const { data, count } = await sbFetch<DbAd[]>('ads', {
@@ -187,7 +206,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       has_more: offset + items.length < total,
     })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected server error'
-    return res.status(500).json({ error: message })
+    return sendServerError(res, 'ads', err)
   }
 }

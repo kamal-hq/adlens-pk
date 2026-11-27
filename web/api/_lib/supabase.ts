@@ -13,9 +13,10 @@ export interface SupabaseQueryOptions {
 
 function getConfig(useServiceRole = false) {
   const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '')
+  // Least privilege: read routes must use the RLS-enforced anon key, never silently escalate to service_role.
   const key = useServiceRole
     ? (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
-    : (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
+    : (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim()
   if (!url || !key) {
     throw new Error('Supabase environment variables are not configured on the server.')
   }
