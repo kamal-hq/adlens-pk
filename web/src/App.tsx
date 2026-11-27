@@ -4,6 +4,7 @@ import {
   ExternalLink, Filter, Gauge, HeartPulse, LayoutDashboard, Menu,
   PackageSearch, RefreshCw, Search, Sparkles, TrendingUp, X, Zap,
 } from 'lucide-react'
+import { PrivacyPolicyPage, TermsOfServicePage } from './components/LegalPages'
 import {
   apiCheckPrice,
   apiGenerateBrief,
@@ -31,7 +32,15 @@ import {
   type PulseResponse,
 } from './lib/api'
 
-type Page = 'pulse' | 'explorer' | 'patterns' | 'brands' | 'lab' | 'pipeline'
+type Page = 'pulse' | 'explorer' | 'patterns' | 'brands' | 'lab' | 'pipeline' | 'privacy' | 'terms'
+
+function getInitialPage(): Page {
+  if (typeof window === 'undefined') return 'pulse'
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase()
+  if (path === '/privacy') return 'privacy'
+  if (path === '/terms') return 'terms'
+  return 'pulse'
+}
 
 const nav = [
   ['pulse', 'Market pulse', LayoutDashboard],
@@ -112,6 +121,21 @@ function Sidebar({
             </div>
           </div>
           <div className="beta">PK DATASET <b>V2</b></div>
+          <div className="sideLegal">
+            <button
+              className={page === 'privacy' ? 'activeLegal' : ''}
+              onClick={() => { setPage('privacy'); close() }}
+            >
+              Privacy
+            </button>
+            <span>·</span>
+            <button
+              className={page === 'terms' ? 'activeLegal' : ''}
+              onClick={() => { setPage('terms'); close() }}
+            >
+              Terms
+            </button>
+          </div>
         </div>
       </aside>
     </>
@@ -1310,12 +1334,29 @@ function PipelinePage() {
 }
 
 export default function App() {
-  const [page, setPage] = useState<Page>('pulse')
+  const [page, setPageState] = useState<Page>(getInitialPage)
   const [menu, setMenu] = useState(false)
   const [globalIndustry, setGlobalIndustry] = useState('all')
   const [selectedBrandId, setSelectedBrandId] = useState<string | null>(null)
   const [syncText, setSyncText] = useState('Connecting...')
   const [seasonLabel, setSeasonLabel] = useState('Live PK market')
+
+  const setPage = (next: Page) => {
+    setPageState(next)
+    if (typeof window !== 'undefined') {
+      const targetPath = next === 'privacy' ? '/privacy' : next === 'terms' ? '/terms' : '/'
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath)
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  useEffect(() => {
+    const onPop = () => setPageState(getInitialPage())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   const titles: Record<Page, string> = {
     pulse: 'Market pulse',
@@ -1324,6 +1365,8 @@ export default function App() {
     brands: 'Brands',
     lab: 'Ad copy lab',
     pipeline: 'Pipeline health',
+    privacy: 'Privacy policy',
+    terms: 'Terms of service',
   }
 
   return (
@@ -1364,6 +1407,26 @@ export default function App() {
           )}
           {page === 'lab' && <Lab globalIndustry={globalIndustry} />}
           {page === 'pipeline' && <PipelinePage />}
+          {page === 'privacy' && <PrivacyPolicyPage onBack={() => setPage('pulse')} />}
+          {page === 'terms' && <TermsOfServicePage onBack={() => setPage('pulse')} />}
+          <footer className="appFooter">
+            <span>AdLens PK · Independent Pakistani Ad Intelligence · MIT License</span>
+            <div className="footerLinks">
+              <a
+                href="/privacy"
+                onClick={(e) => { e.preventDefault(); setPage('privacy') }}
+              >
+                Privacy Policy
+              </a>
+              <span>·</span>
+              <a
+                href="/terms"
+                onClick={(e) => { e.preventDefault(); setPage('terms') }}
+              >
+                Terms of Service
+              </a>
+            </div>
+          </footer>
         </main>
       </div>
     </div>
