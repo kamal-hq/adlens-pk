@@ -37,8 +37,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(400).json({ error: 'Invalid JSON request body.' })
       }
       const industry = validateAllowlist(body.industry, ALLOWED_INDUSTRIES) || 'fashion'
-      const pricePkr = Number(String(body.price_pkr ?? '').replace(/[^0-9.]/g, ''))
-      if (!Number.isFinite(pricePkr) || pricePkr <= 0 || pricePkr > 1_000_000_000) {
+      const rawPriceStr = String(body.price_pkr ?? '').replace(/,/g, '').replace(/(?:rs\.?|pkr)\s*/gi, '').trim()
+      const pricePkr = Number(rawPriceStr)
+      if (!rawPriceStr || !Number.isFinite(pricePkr) || pricePkr <= 0 || pricePkr > 1_000_000_000) {
         return res.status(400).json({ error: 'Please enter a valid positive PKR price.' })
       }
 

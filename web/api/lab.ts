@@ -15,6 +15,11 @@ import {
   sendServerError,
   validateAllowlist,
 } from './_lib/validation.js'
+import {
+  checkPerIpRateLimit,
+  consumeGlobalGeminiBudget,
+  getClientIp,
+} from './_lib/rateLimit.js'
 
 interface LabAdRow {
   ad_copy: string
@@ -165,6 +170,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const geminiKey = (process.env.GEMINI_API_KEY || '').trim()
 
       if (geminiKey) {
+        // 1. Best-effort per-IP burst shield (5 live Gemini calls / 15 min / IP)
+        const ip = getClientIp(req)
+        const ipCheck = checkPerIpRateLimit(ip)
+        if (!ipCheck.allowed) {
+          res.setHeader('Retry-After', String(ipCheck.retryAfterSec))
+          return res.status(429).json({
+            error:
+              'Too many fresh AI brief requests from your connection (limit: 5 per 15 minutes). Please wait a few minutes or select a cached industry.',
+            rate_limited: true,
+            retry_after_seconds: ipCheck.retryAfterSec,
+          })
+        }
+
+        // 2. DB-backed global daily Gemini budget (default 40 calls / UTC day in Supabase)
+        const budget = await consumeGlobalGeminiBudget('lab_brief')
+        if (!budget.allowed) {
+          return res.status(429).json({
+            error: `Today's shared AI playbook budget (${budget.calls_used}/${budget.daily_limit}) has been reached. Cached industry playbooks remain available; fresh generation resets at 00:00 UTC.`,
+            budget_exceeded: true,
+            calls_used: budget.calls_used,
+            daily_limit: budget.daily_limit,
+            resets_at: budget.resets_at,
+          })
+        }
+
         try {
           const ai = new GoogleGenAI({ apiKey: geminiKey })
           const sampleHooks = ads.slice(0, 6).map((a) => a.ad_copy.slice(0, 110).replace(/\n/g, ' '))
