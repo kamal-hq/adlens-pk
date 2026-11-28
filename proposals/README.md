@@ -1,36 +1,54 @@
-# Proposed Supabase Database Hardening (`proposals/`)
+# Proposed Supabase Database Migrations (`proposals/`)
 
 > **Status:** PROPOSED — NOT APPLIED AUTOMATICALLY.  
 > **Database Scope:** Confirmed dedicated exclusively to AdLens PK (not shared with another project).
 
-## What `004_harden_rpc_and_rls.sql` Changes
-1. **`SEC-03` (High):** Adds `SET search_path = public, pg_temp` to `SECURITY DEFINER` function `public.refresh_brand_rollups()` and revokes `EXECUTE` from `PUBLIC`, `anon`, and `authenticated` (leaving `service_role` only). Stops unauthenticated callers from triggering full-table `UPDATE` rollups via `/rest/v1/rpc/refresh_brand_rollups`.
-2. **`SEC-05` (Medium):** Replaces blanket `SELECT` on `public.scrape_runs` with column-level `SELECT` excluding `error_summary` for `anon`/`authenticated`. Matches `web/api/pipeline.ts` 1:1 so the Pipeline Health dashboard keeps working identically while hiding internal error strings.
-3. **`SEC-04` (Defense-in-depth):** Tightens `public_read_shared_briefs` RLS policy on `public.ai_briefs` to `(user_id IS NULL AND focus_note IS NULL) OR auth.uid() = user_id` so custom user notes can never be read by anonymous callers even if written accidentally in the future.
+## Files in This Folder
+- `004_preflight_check.sql` — **Read-only** snapshot of current RPC privileges, `scrape_runs` columns, table grants, and `ai_briefs` policies.
+- `004_harden_rpc_and_rls.sql` — Locks `search_path` + revokes `PUBLIC`/`anon` `EXECUTE` on `refresh_brand_rollups()`, restricts `anon` on `scrape_runs` to the 11 safe columns (excluding `error_summary`), and tightens `ai_briefs` shared-read RLS to `focus_note IS NULL`.
+- `004_postverify_check.sql` — **Read-only** SQL verifying every privilege & policy after applying `004`.
+- `004_harden_rpc_and_rls_rollback.sql` — Exact rollback for `004`.
+- `005_gemini_daily_budget.sql` — Adds `public.api_daily_usage` + atomic `public.consume_daily_budget(p_endpoint, p_daily_limit)` RPC (service_role only) backing `/api/lab`'s global daily Gemini budget.
+- `005_gemini_daily_budget_rollback.sql` — Exact rollback for `005`.
 
-## Safe Rollout & Verification Test Plan
+---
 
-### Step 1 — Apply in Supabase SQL Editor
-Paste and execute `proposals/004_harden_rpc_and_rls.sql`.
+## REQUIRED ROLLOUT ORDER (CRITICAL — DO NOT REVERSE STEPS 1 AND 2)
 
-### Step 2 — Verify Security Controls Work (Expected Denials)
-1. **Anon RPC blocked (expect HTTP 401/403):**
+> **Why deploy code FIRST?**  
+> On `main`, `web/api/pipeline.ts` runs `SELECT *` on `public.scrape_runs`. If you apply `004_harden_rpc_and_rls.sql` (which revokes `anon` `SELECT` on `error_summary`) **before** deploying the updated `web/api/pipeline.ts` (which explicitly selects only the 11 safe columns), the Pipeline Health page will temporarily return HTTP 500 until the new code deploys!
+
+### Step 0 — Pre-Flight Snapshot (Read-Only)
+Paste and run `proposals/004_preflight_check.sql` in **Supabase SQL Editor**. Save/review the output.
+
+### Step 1 — Deploy Code FIRST
+Merge `security-compliance-audit` -> `main` and wait for **Vercel** production deploy to show **Ready**.
+- Verify `web/api/pipeline.ts` no longer queries `error_summary`.
+- Verify `web/api/lab.ts` works cleanly even before `005_gemini_daily_budget.sql` is applied (it degrades gracefully to per-IP limiter until `consume_daily_budget` exists).
+
+### Step 2 — Apply SQL SECOND (in Supabase SQL Editor)
+1. Paste and run `proposals/004_harden_rpc_and_rls.sql`.
+2. Paste and run `proposals/005_gemini_daily_budget.sql` *(enables global DB-backed daily Gemini budget of 40 calls/day UTC)*.
+3. *(Optional)* Remove any previously stored custom `focus_note` rows:
+   ```sql
+   DELETE FROM public.ai_briefs WHERE focus_note IS NOT NULL;
+   ```
+
+### Step 3 — Verify SQL + All 6 Live Views + GitHub Actions
+1. Run `proposals/004_postverify_check.sql` in Supabase SQL Editor and confirm every expected `true`/`false` matches the comments.
+2. Verify external PostgREST denials (expect **HTTP 401/403** on both):
    ```bash
    curl -i -X POST "$NEXT_PUBLIC_SUPABASE_URL/rest/v1/rpc/refresh_brand_rollups" \
      -H "apikey: $NEXT_PUBLIC_SUPABASE_ANON_KEY" \
      -H "Authorization: Bearer $NEXT_PUBLIC_SUPABASE_ANON_KEY" \
      -H "Content-Type: application/json" -d '{}'
-   ```
-2. **Anon read of `scrape_runs.error_summary` blocked (expect HTTP 401/403):**
-   ```bash
+
    curl -i "$NEXT_PUBLIC_SUPABASE_URL/rest/v1/scrape_runs?select=error_summary&limit=1" \
      -H "apikey: $NEXT_PUBLIC_SUPABASE_ANON_KEY" \
      -H "Authorization: Bearer $NEXT_PUBLIC_SUPABASE_ANON_KEY"
    ```
+3. Smoke-test all **6 views** on your live Vercel URL (`Market Pulse`, `Ad Explorer` + Drawer, `Winning Patterns` + Price Checker, `Brands` + Drawer, `Ad Copy Lab` Grader & Playbook, `Pipeline Health`) + `/privacy` and `/terms`.
+4. Trigger **GitHub Actions -> AdLens PK Scheduled Ad Ingestion -> Run workflow** (uses `SUPABASE_SERVICE_ROLE_KEY`) and confirm `refresh_brand_rollups()` succeeds.
 
-### Step 3 — Verify Normal Users & Worker Keep Today's Access (Expected 200 OK)
-1. Open the deployed Vercel app and load all 6 views (`Market Pulse`, `Ad Explorer`, `Winning Patterns`, `Brands`, `Ad Copy Lab`, `Pipeline Health`) — every chart, table, and cached playbook must render normally.
-2. Trigger **GitHub Actions -> AdLens PK Scheduled Ad Ingestion -> Run workflow** (uses `SUPABASE_SERVICE_ROLE_KEY`) and confirm `refresh_brand_rollups()` still succeeds with zero errors.
-
-### Step 4 — Rollback (If Anything Unexpected Occurs)
-Paste and execute `proposals/004_harden_rpc_and_rls_rollback.sql` in the Supabase SQL Editor.
+### Step 4 — Rollback Ready (If Anything Breaks)
+Paste and run `proposals/004_harden_rpc_and_rls_rollback.sql` (and `proposals/005_gemini_daily_budget_rollback.sql` if needed) in Supabase SQL Editor — restores exact prior state immediately.
