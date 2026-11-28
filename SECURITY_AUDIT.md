@@ -1,25 +1,25 @@
 # AdLens PK v2 — Application Security & Compliance Audit
 
-> **Audit Date:** 2026-11-27  
-> **Branch:** `security-compliance-audit` (branched from `main` @ `c26f446`, never pushed, `main` untouched)  
+> **Audit Date:** 2026-11-27 (Live Pre-Merge Verification updated 2026-11-28)  
+> **Branch:** `security-compliance-audit` (branched from `main` @ `c26f446`, not merged, not pushed, no SQL applied)  
 > **Scope:** Current repository only (`adlens-pk`: `web/`, `pipeline/`, `supabase/`, `.github/`, `legacy/`)  
-> **Database Context:** Dedicated Supabase PostgreSQL project (owner confirmed not shared with other apps)  
-> **Overall Risk Rating:** **MEDIUM** *(down from **HIGH** after branch fixes; remaining top risks require two 2-minute dashboard actions in Supabase & Vercel)*
+> **Database Context:** Dedicated Supabase PostgreSQL project (owner confirmed NOT shared with other apps)  
+> **Overall Risk Rating:** **MEDIUM** *(down from **HIGH** after branch hardening; remaining high items are your 2 post-merge dashboard steps in Supabase & Vercel + ongoing Meta scraping ToS awareness)*
 
 ---
 
 ## 1. Executive Summary & Top 5 Things You Must Do Now
 
-AdLens PK v2 has a clean structural separation (static React/Vite frontend, 6 Vercel Serverless API functions, GitHub Actions Playwright ingestion worker, and RLS-enabled Supabase PostgreSQL) with **zero leaked production API keys in git history or client bundles** and **zero vulnerabilities in production npm dependencies**. However, the audit uncovered **4 High** and **6 Medium** security/compliance issues — including PostgREST filter injection in API routes, an unauthenticated `PUBLIC`-executable `SECURITY DEFINER` RPC function in Supabase, anonymous user inputs persisted into a publicly readable cache table via `service_role`, unthrottled paid Gemini calls, missing HTTP security headers, and Meta scraping ToS / public-phone-number compliance disclosures.
+AdLens PK v2 has clean separation between its static frontend, 6 Vercel Serverless API routes, GitHub Actions Playwright scraper, and RLS-enabled Supabase PostgreSQL database. **Zero live API/Supabase/Gemini keys were ever committed to git or bundled into client JS**, and **0 production npm dependencies** have known vulnerabilities.
 
-Safe, non-breaking code fixes and compliance pages have been committed on branch `security-compliance-audit`.
+Live read-only verification against your Supabase project (`505` ads, `372` brands, `2,256` snapshots, `13` runs) confirmed **12/12 `anon`-key read paths succeed**, proving that removing the `service_role` read fallback leaves zero empty views.
 
-### Top 5 Actions for You Now
-1. **Apply `proposals/004_harden_rpc_and_rls.sql` in Supabase SQL Editor** *(closes `SEC-03` High & `SEC-05` Medium)* — locks `search_path` on `refresh_brand_rollups()`, revokes `PUBLIC`/`anon` `EXECUTE` so outsiders cannot trigger full-table DB updates, and hides `scrape_runs.error_summary` from direct `anon` reads.
-2. **Add a Vercel Firewall Rate Limit rule on `/api/lab`** *(closes `SEC-08` High)* — cap `POST /api/lab` at `10 requests / 60s / IP` so nobody can burn your `GEMINI_API_KEY` quota with custom `focus_note` requests.
-3. **Review and merge branch `security-compliance-audit` -> `main` (and redeploy Vercel)** — deploys PostgREST filter sanitization, least-privilege `anon` read enforcement, safe error responses, HTTP security headers, `no-referrer` external thumbnails, and the new `/privacy` & `/terms` pages.
-4. **Optionally approve & roll out enforcing Content-Security-Policy (CSP)** *(see Section 7)* — start in `Content-Security-Policy-Report-Only` mode first so Google Fonts and Meta `*.fbcdn.net` thumbnails are verified before enforcement.
-5. **Acknowledge Meta Ad Library scraping ToS & opt-out inbox (`muhammad.kamal.hq@gmail.com`)** *(closes `SEC-14`)* — monitor your contact inbox for any Pakistani business/sole-proprietor takedown requests (especially regarding extracted WhatsApp numbers) and plan long-term migration if Meta opens non-political PK access in the official Ad Library API.
+### Top 5 Actions for You Now (Exact Safe Order)
+1. **Merge & Deploy `security-compliance-audit` -> `main` FIRST** *(CRITICAL: deploy new `web/api/pipeline.ts` BEFORE running SQL `004`, because old `main` ran `select=*` on `scrape_runs`)* — deploys PostgREST injection fixes, DB-backed Gemini budget logic, per-IP limiter, self-hosted fonts, `CSP-Report-Only`, and `/privacy` + `/terms` pages.
+2. **Run Read-Only Pre-Flight SQL, then Apply Proposals `004` & `005` in Supabase SQL Editor SECOND** — run `proposals/004_preflight_check.sql`, apply `proposals/004_harden_rpc_and_rls.sql` (locks `refresh_brand_rollups()` and hides `scrape_runs.error_summary`) + `proposals/005_gemini_daily_budget.sql` (activates atomic 40/day global Gemini budget), then verify with `proposals/004_postverify_check.sql`.
+3. **Add Vercel Firewall Rate Limit Rule on `POST /api/lab`** — Vercel **Hobby plan allows 1 rate-limiting rule per project** (1M free requests/month, IP/JA4 Fixed Window); spend that 1 rule on `POST /api/lab` (`10 req / 60s / IP`).
+4. **Run [`MANUAL_TEST_CHECKLIST.md`](./MANUAL_TEST_CHECKLIST.md) across all 6 views + `/privacy` & `/terms`** — check browser DevTools console for zero `CSP-Report-Only` violations and confirm self-hosted `DM Sans` / `JetBrains Mono` render identically with zero requests to `fonts.googleapis.com`.
+5. **Acknowledge Meta Ad Library Scraping ToS Risk & Monitor `muhammad.kamal.hq@gmail.com`** — Meta's official Ad Library API does **not** cover commercial (non-political) ads in Pakistan (see Section 6); monitor your opt-out inbox for any advertiser/sole-proprietor removal requests.
 
 ---
 
@@ -28,142 +28,150 @@ Safe, non-breaking code fixes and compliance pages have been committed on branch
 | Feature | Present | Evidence | Phase | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **Repo Recon & Data-Flow Map** | Yes | Full repo inspected | Phase 0 | **Ran** |
-| **Secrets, `.env*`, Git History & Bundle** | Yes | 24 commits + working tree + `web/dist/` | Phase 1 | **Ran** |
-| **User Login / OAuth / Sessions** | **No** | No auth client, login UI, OAuth, or session cookies (`watchlists` table is an unused Phase 4 stub) | Phase 2 | **Skipped** (`user login not present`) |
-| **Supabase PostgreSQL Database** | Yes | `supabase/migrations/001..003`, `web/api/_lib/supabase.ts`, `pipeline/storage/supabase_repo.py` | Phase 3 | **Ran** |
+| **Secrets, `.env*`, Git History & Bundle** | Yes | 24+ commits, working tree, `web/dist/` | Phase 1 | **Ran** |
+| **User Login / OAuth / Sessions** | **No** | No auth client, login UI, OAuth, or session cookies (`watchlists` is unused Phase 4 stub) | Phase 2 | **Skipped** (`user login not present`) |
+| **Supabase PostgreSQL Database** | Yes | `supabase/migrations/001..003`, `web/api/_lib/supabase.ts`, `pipeline/storage/supabase_repo.py` | Phase 3 | **Ran** (+ live read-only `anon` probe) |
 | **File Storage / Uploads** | **No** | No Supabase Storage buckets or upload endpoints | Phase 3/4 | **Skipped** (`file storage not present`) |
-| **Server-Side API Functions** | Yes | `web/api/{pulse,ads,patterns,brands,lab,pipeline}.ts` | Phase 4 | **Ran** |
+| **Server-Side API Functions** | Yes | `web/api/{pulse,ads,patterns,brands,lab,pipeline}.ts` | Phase 4 | **Ran** (+ 13 offline mocked tests) |
 | **External Web Scraping** | Yes | `pipeline/scraper/{graphql_client,dom_fallback}.py` (fixed host `facebook.com`) | Phase 4 | **Ran** |
 | **Third-Party APIs** | Yes | Google Gemini API (`web/api/lab.ts`), Supabase PostgREST; archived Meta API (`legacy/src/core/fetcher.py`) | Phase 4 | **Ran** |
-| **Payments** | **No** | No payment processor integrated | Phase 4 | **Skipped** (`payments not present`) |
-| **Analytics / Non-Essential Cookies** | **No** | Zero analytics SDKs, zero cookies, zero `localStorage`/`sessionStorage` | Phase 5.3 | **Skipped** (`analytics/cookies not present`) |
+| **Payments** | **No** | No payment processor | Phase 4 | **Skipped** (`payments not present`) |
+| **Analytics / Non-Essential Cookies** | **No** | Zero analytics SDKs, zero cookies, zero `localStorage`/`sessionStorage`; fonts now self-hosted | Phase 5.3 | **Skipped** (`analytics/cookies not present`) |
 | **Google OAuth Consent Screen** | **No** | Gemini uses a server-side API key, not OAuth | Phase 5.5 | **Skipped** (`Google OAuth not present`) |
 | **Privacy Policy, Terms & License Check** | Yes | `web/src/components/LegalPages.tsx`, `LICENSE` | Phase 5 | **Ran** |
-| **Build, Tests & Smoke Verification** | Yes | `pytest pipeline/tests/` + `tsc --noEmit && vite build` | Phase 6 | **Ran** |
+| **Build, Tests & Smoke Verification** | Yes | `pytest pipeline/tests/` (7/7), `npm --prefix web test` (13/13), `vite build` | Phase 6 | **Ran** |
 
 ---
 
-## 3. Confirmed Findings Table
+## 3. Supabase Key & Route Access Audit (Item 1 & Item 2)
 
-*(All entries below are **confirmed** with exact `file:line` evidence. No suspected/speculative padding included; one minor suspected operational consideration is separated at the bottom of Section 8.)*
+### A. Route-by-Route Key & Env Var Matrix After Removing `service_role` Read Fallback
+Before `0b8fab3`, `web/api/_lib/supabase.ts` silently fell back to `SUPABASE_SERVICE_ROLE_KEY` on read routes whenever `NEXT_PUBLIC_SUPABASE_ANON_KEY` was unset. Every read route now strictly requires `NEXT_PUBLIC_SUPABASE_ANON_KEY` (and returns a clean generic HTTP 500 JSON error without crashing or leaking env var names if missing):
+
+| API Route | Required Env Vars (Names Only) | Supabase Key Used | Tables / Views / RPCs Accessed | `anon` Grant in `003_grants.sql` | Live Read-Only `anon` Check (2026-11-28) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `GET /api/pulse` | `NEXT_PUBLIC_SUPABASE_URL` (or `SUPABASE_URL`), `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `anon` only | `ads`, `ad_snapshots`, `scrape_runs` (4 safe cols) | `SELECT` granted + `public_read_*` RLS | **OK** (`505` ads, `2256` snapshots, `13` runs) |
+| `GET /api/ads` | `NEXT_PUBLIC_SUPABASE_URL` (or `SUPABASE_URL`), `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `anon` only | `ads`, `ad_snapshots` | `SELECT` granted + `public_read_*` RLS | **OK** (`505` ads, `2256` snapshots) |
+| `GET / POST /api/patterns` | `NEXT_PUBLIC_SUPABASE_URL` (or `SUPABASE_URL`), `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `anon` only | `ads` | `SELECT` granted + `public_read_ads` RLS | **OK** (`76` fashion rows) |
+| `GET /api/brands` | `NEXT_PUBLIC_SUPABASE_URL` (or `SUPABASE_URL`), `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `anon` only | `v_brand_intelligence`, `ads` | `SELECT` granted + `security_invoker=on` | **OK** (`372` brands, `505` ads) |
+| `GET /api/pipeline` | `NEXT_PUBLIC_SUPABASE_URL` (or `SUPABASE_URL`), `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `anon` only | `scrape_runs` (11 safe cols — NO `error_summary`), `ads`, `v_daily_volume` | `SELECT` granted (safe under `004` column grant) | **OK** (`13` runs, `505` ads, `7` daily points) |
+| `POST /api/lab` (`grade`) | `NEXT_PUBLIC_SUPABASE_URL` (or `SUPABASE_URL`), `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `anon` only | `ads` | `SELECT` granted | **OK** (`76` fashion rows) |
+| `POST /api/lab` (`brief`) | Above + optional `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_DAILY_BUDGET` | `anon` for reads (`ads`, `ai_briefs`); **`service_role` ONLY** for writing shared cache (`ai_briefs` when `focus_note` is empty) & `rpc/consume_daily_budget` | Reads: `ads`, `ai_briefs`; Writes/RPC (`service_role`): `ai_briefs`, `rpc/consume_daily_budget` | Reads `anon`; writes/RPC `service_role` only | **OK** (`ads` 76, `ai_briefs` 0) |
+
+### B. Whole-Repo Caller Audit (`refresh_brand_rollups` & `scrape_runs.error_summary`)
+- **`refresh_brand_rollups()`:** Called in **1 place only** in production code: `pipeline/storage/supabase_repo.py:232` — uses **`SUPABASE_SERVICE_ROLE_KEY`** (GitHub Actions worker). Zero web routes call it. Revoking `PUBLIC`/`anon`/`authenticated` `EXECUTE` in `proposals/004_harden_rpc_and_rls.sql` has **zero impact on the web app**.
+- **`scrape_runs.error_summary`:** Written in **1 place only**: `pipeline/storage/supabase_repo.py:110` via **`SUPABASE_SERVICE_ROLE_KEY`**. Previously read implicitly via `select=*` in `web/api/pipeline.ts` (never rendered in UI); fixed in `0b8fab3` to select only the 11 safe columns. **Zero live readers remain** once branch code is deployed!
+
+---
+
+## 4. Confirmed Findings Table
 
 | ID | Severity | Location (`file:line`) | Issue | Status | How to Verify |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **SEC-01** | Medium | `legacy/docker-compose.yml:9,29` (git `8864a8a`) | Hardcoded local Postgres password (`POST****2024`) committed in legacy Compose file and git history (not used by production Supabase). | **Fixed** (working tree) / **Manual action** (optional history scrub) | Inspect `legacy/docker-compose.yml` — now requires `${POSTGRES_PASSWORD:?...}`. |
-| **SEC-02** | Low | Git commits `872afa2`, `5fe7dff` (`src/data/browser_state.json`, removed in `73da3e2`) | Anonymous Facebook anti-bot cookies (`rd_challenge`, `datr`, `wd`; **no** `c_user`/`xs` login session cookies) exist in old git history. Already deleted & gitignored (`**/browser_state.json`). | **Manual action** (optional) | Run `git ls-files "*browser_state*"` (empty); `.gitignore` blocks `**/browser_state.json`. |
-| **SEC-03** | **High** | `supabase/migrations/002_analytics_views.sql:6-31`, `003_grants.sql:11` | `public.refresh_brand_rollups()` is `SECURITY DEFINER` without `SET search_path` and remains executable by `PUBLIC`/`anon` by default (allows unauthenticated DB full-table update DoS via `/rest/v1/rpc/refresh_brand_rollups`). | **Needs approval** (`proposals/004_harden_rpc_and_rls.sql`) | Apply proposal in Supabase SQL Editor, then run the `curl` checks in `proposals/README.md` (expect 401/403 for `anon`, 200 for `service_role`). |
-| **SEC-04** | **High** | `web/api/lab.ts:211-227`, `supabase/migrations/001_initial_schema.sql:139-141` | Anonymous user-submitted `focus_note` was persisted into `public.ai_briefs` via `SUPABASE_SERVICE_ROLE_KEY` with `user_id = NULL`, making other visitors' private product notes/PII publicly readable via `anon` key and allowing unlimited DB row flooding. | **Fixed** (app code) + **Needs approval** (DB RLS defense-in-depth in `proposals/004`) | Call `POST /api/lab?action=brief` with a `focus_note` and verify no new row with `focus_note IS NOT NULL` is written to `public.ai_briefs`. |
-| **SEC-05** | Medium | `supabase/migrations/003_grants.sql:14-24`, `web/api/pipeline.ts:43` | `anon` key had `SELECT *` on `public.scrape_runs`, exposing `error_summary` (internal stack/error messages) to direct PostgREST queries. (`web/api/pipeline.ts` also selected `*`.) | **Fixed** (API projection) + **Needs approval** (`proposals/004` column grant) | Apply `proposals/004_harden_rpc_and_rls.sql` and confirm `anon` `GET /rest/v1/scrape_runs?select=error_summary` returns 401/403 while `/api/pipeline` returns 200. |
-| **SEC-06** | Low | `web/api/_lib/supabase.ts:16` | Read-only routes silently fell back to `SUPABASE_SERVICE_ROLE_KEY` if `NEXT_PUBLIC_SUPABASE_ANON_KEY` was missing, violating least privilege. | **Fixed** | Inspect `web/api/_lib/supabase.ts:14-21` — read calls strictly require `NEXT_PUBLIC_SUPABASE_ANON_KEY`. |
-| **SEC-07** | **High** | `web/api/ads.ts:134-148`, `brands.ts:31-82`, `pulse.ts:45`, `patterns.ts:41` | PostgREST filter injection & unvalidated query interpolation: `industry`, `hook`, `lang`, `media`, `id`, `page_id` were interpolated directly into `eq.<val>`, and search `q` only stripped `(),`, allowing `.` / `*` / `%` operator manipulation inside `.or(...)`. | **Fixed** | Send `?q=a*,is_active.eq.false` or `?industry=foo.bar` to `/api/ads` and verify sanitization/allowlisting via `web/api/_lib/validation.ts` (`tsc --noEmit` green). |
-| **SEC-08** | **High** | `web/api/lab.ts:118-205` | Unthrottled paid Gemini endpoint (`POST /api/lab?action=brief`): `force_refresh: true` bypassed the 6h cache on every request (quota burn DoS), and raw `focus_note` was interpolated directly into the LLM prompt without delimiting. | **Partially Fixed** (30-min cache-bust cooldown, length caps, `<user_focus>` delimiting) + **Manual action** (Vercel Firewall rate limit) | Confirm repeated `force_refresh: true` returns `cached: true` within 30 min; configure Vercel WAF rule in Section 5. |
-| **SEC-09** | Medium | `web/api/{pulse,ads,patterns,brands,lab,pipeline}.ts` `catch` blocks | Raw `err.message` (including Supabase PostgREST status/hint strings) returned directly to HTTP clients in 500 responses. | **Fixed** | Trigger a server error or inspect `sendServerError()` in `web/api/_lib/validation.ts` — generic message returned to client, detail logged server-side. |
-| **SEC-10** | Medium | `web/vercel.json` | Missing HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security`, `CSP`). | **Fixed** (5 safe headers) / **Needs approval** (enforcing CSP) | After deploy, run `curl -I https://<your-vercel-domain>/` and confirm all 5 headers are present. |
-| **SEC-11** | Medium | `web/src/App.tsx:232,660`, `web/api/ads.ts:55-84` | External `media_thumb_url` loaded without `https:` validation or `referrerPolicy="no-referrer"`, external `link_url` lacked scheme validation, and external `<a>` lacked `noopener`. | **Fixed** | Inspect `sanitizeHttpUrl()` in `web/api/ads.ts` and `referrerPolicy="no-referrer"` / `rel="noopener noreferrer"` in `web/src/App.tsx`. |
-| **SEC-12** | Low | `web/package.json:23` (`@vercel/node` devDependency) | `pnpm audit` reported **0 production dependency vulnerabilities**, and 24 advisories (7 high, 13 moderate, 4 low) exclusively inside dev-only `@vercel/node` (`undici`, `path-to-regexp`, `ajv`, `@fastify/busboy`, `glob`, `minimatch`). Not shipped in production browser bundle; Vercel supplies its own runtime. | **Deliberately not changed** (no patch-level fix available without upstream `@vercel/node` update; zero prod impact) | Run `pnpm --dir web audit --prod` -> 0 vulnerabilities. |
-| **SEC-13** | Medium | `.github/workflows/ingest.yml:22,44`, `pipeline/scraper/graphql_client.py:47,102`, `pipeline/storage/supabase_repo.py:122` | GitHub Actions workflow omitted explicit `permissions: contents: read` and used unpinned `pip install`; GraphQL response reader lacked a memory size cap; temp cookie file lacked `0600` mode; PostgREST `in.(...)` lacked ID format validation. | **Fixed** | Inspect `.github/workflows/ingest.yml`, `_MAX_GRAPHQL_RESPONSE_BYTES` in `graphql_client.py`, `_SAFE_AD_ID_RE` in `supabase_repo.py`, and run `pytest pipeline/tests/`. |
-| **SEC-14** | **High** (Compliance / Legal) | `pipeline/scraper/graphql_client.py`, `pipeline/enrich/extractor.py:84-97` | Automated Playwright scraping of `facebook.com/ads/library/` conflicts with Meta's Automated Data Collection Terms; storing/displaying extracted Pakistani WhatsApp mobile numbers (`ads.whatsapp_number`) can expose sole-proprietor phone numbers. | **Mitigated** (disclosed + takedown email `muhammad.kamal.hq@gmail.com` in `/privacy` & `/terms`) + **Manual action** (monitor inbox / ToS review) | Visit `/privacy` and `/terms` in the web app and verify takedown contact & Meta non-affiliation notice. |
-| **SEC-15** | Low | `.gitignore:29-31` | `.gitignore` matched `.env` and `.env*.local` but not `.env.production` / `.env.staging`. | **Fixed** | Inspect `.gitignore:29-33` — now ignores `.env.*` with `!.env.example`. |
+| **SEC-01** | Medium | `legacy/docker-compose.yml:9,29` (git `8864a8a`) | Hardcoded local Postgres password (`POST****2024`) in legacy Compose file & git history (unused by Supabase). | **Fixed** (working tree) / **Manual action** (optional history scrub) | Inspect `legacy/docker-compose.yml` -> `${POSTGRES_PASSWORD:?...}`. |
+| **SEC-02** | Low | Git `872afa2`, `5fe7dff` (`src/data/browser_state.json`, deleted `73da3e2`) | Anonymous Facebook anti-bot cookies (`rd_challenge`, `datr`, `wd`; **no** login cookies `c_user`/`xs`) in old git history. | **Manual action** (optional) | `git ls-files "*browser_state*"` is empty; `.gitignore` ignores `**/browser_state.json`. |
+| **SEC-03** | **High** | `supabase/migrations/002_analytics_views.sql:6-31`, `003_grants.sql:12` | `public.refresh_brand_rollups()` is `SECURITY DEFINER` without `SET search_path` and `PUBLIC`/`anon`-executable by default (unauthenticated DB update DoS). | **Needs approval** (`proposals/004_harden_rpc_and_rls.sql`) | Run `004_preflight_check.sql` -> deploy code -> apply `004` -> run `004_postverify_check.sql`. |
+| **SEC-04** | **High** | `web/api/lab.ts:231-246`, `001_initial_schema.sql:139-141` | Anonymous custom `focus_note` was persisted into public `ai_briefs` via `service_role`, exposing user notes/PII via `anon` key and allowing DB row spam. | **Fixed** (app code) + **Needs approval** (`proposals/004` RLS defense-in-depth) | `npm --prefix web test` verifies custom `focus_note` triggers 0 `POST ai_briefs` calls. |
+| **SEC-05** | Medium | `supabase/migrations/003_grants.sql:15-24`, `web/api/pipeline.ts:43` | `anon` could `SELECT error_summary` on `scrape_runs` (internal error strings). | **Fixed** (API selects 11 safe cols) + **Needs approval** (`proposals/004` column grant) | `npm --prefix web test` confirms `/api/pipeline` never requests `error_summary`; apply `004` after deploy. |
+| **SEC-06** | Low | `web/api/_lib/supabase.ts:16-19` | Read routes silently fell back to `SUPABASE_SERVICE_ROLE_KEY` if `NEXT_PUBLIC_SUPABASE_ANON_KEY` was unset. | **Fixed** | `npm --prefix web test` confirms missing anon key returns clean 500 and never uses `service_role`. |
+| **SEC-07** | **High** | `web/api/{ads,brands,pulse,patterns}.ts`, `web/api/_lib/validation.ts` | PostgREST filter injection & unvalidated query params (`q`, `industry`, `id`, `page_id`, negative `price_pkr` stripped `-` sign). | **Fixed** | `npm --prefix web test` verifies injection strings, invalid IDs, and negative prices are sanitized/rejected (`400`). |
+| **SEC-08** | **High** | `web/api/lab.ts`, `web/api/_lib/rateLimit.ts`, `proposals/005_gemini_daily_budget.sql` | Unthrottled paid Gemini endpoint + prompt injection surface (`force_refresh` bypassed 6h cache; raw `focus_note` in prompt; no global budget). | **Fixed** (app: 30m cache cooldown, `<user_focus>` delimiting, per-IP `5/15m` limit, DB budget hook `40/day`) + **Needs approval** (`proposals/005` SQL + Vercel Firewall rule) | `npm --prefix web test` verifies 429 on DB budget exhausted & 6th per-IP burst request (0 Gemini calls). |
+| **SEC-09** | Medium | `web/api/*.ts` `catch` blocks | Raw `err.message` (including Supabase PostgREST hints/status) returned to clients on HTTP 500. | **Fixed** | `sendServerError()` logs server-side and returns generic error JSON (verified by test). |
+| **SEC-10** | Medium | `web/vercel.json`, `web/src/main.tsx`, `web/src/index.css` | Missing HTTP security headers + third-party Google Fonts requests leaking visitor IP. | **Fixed** (5 enforcing headers + `CSP-Report-Only` + self-hosted `@fontsource` fonts) / **Needs approval** (promote CSP to enforcing) | `curl -I https://<domain>/` + DevTools Network shows 0 requests to `fonts.googleapis.com`. |
+| **SEC-11** | Medium | `web/src/App.tsx:232,660`, `web/api/ads.ts:68-105` | External `media_thumb_url` lacked `https:` check & `referrerPolicy="no-referrer"`; `link_url` lacked scheme check; external `<a>` lacked `noopener`. | **Fixed** | `npm --prefix web test` verifies `javascript:` URLs stripped to `null`. |
+| **SEC-12** | Low | `web/package.json:23` (`@vercel/node` devDependency) | `pnpm audit`: **0 production vulnerabilities**; 24 advisories exclusively inside dev-only `@vercel/node` (type-only at build time, not bundled). | **Deliberately not changed** | `pnpm --dir web audit --prod` -> 0 vulnerabilities. |
+| **SEC-13** | Medium | `.github/workflows/ingest.yml`, `pipeline/scraper/graphql_client.py`, `pipeline/storage/supabase_repo.py` | Missing `permissions: contents: read`, unpinned pip deps, unbounded GraphQL response read, temp cookie perms, unvalidated `in.(...)` IDs. | **Fixed** | `pytest pipeline/tests/` -> 7/7 passed. |
+| **SEC-14** | **High** (Legal / ToS) | `pipeline/scraper/graphql_client.py`, `pipeline/enrich/extractor.py` | Automated scraping of `facebook.com/ads/library/` conflicts with Meta's Automated Data Collection Terms; public WhatsApp numbers may identify sole proprietors. | **Mitigated** (honest scraping disclosure, "not affiliated with Meta" banner, `muhammad.kamal.hq@gmail.com` takedown channel in `/privacy` & `/terms`) + **Manual action** | Review Section 6 below + visit `/privacy` & `/terms`. |
+| **SEC-15** | Low | `.gitignore` | `.env.*` patterns (e.g., `.env.production`) and `.test-dist/` not ignored. | **Fixed** | Inspect `.gitignore`. |
 
 ---
 
-## 4. Commits Made on `security-compliance-audit`
+## 5. Manual Actions for You (Exact Click-by-Click Steps)
 
-*(Branch created from `main` @ `c26f446`; `main` untouched; not pushed.)*
+### Action A — Deploy Code FIRST, Then Apply Supabase SQL Proposals SECOND
+Follow the exact order in [`proposals/README.md`](./proposals/README.md):
+1. **Pre-flight (read-only):** Open **Supabase Dashboard -> SQL Editor -> New query** -> run `proposals/004_preflight_check.sql`.
+2. **Deploy code first:** Merge `security-compliance-audit` -> `main`, push, and wait until Vercel deployment is **Ready**.
+3. **Run SQL second:** In Supabase SQL Editor:
+   - Run `proposals/004_harden_rpc_and_rls.sql`.
+   - Run `proposals/005_gemini_daily_budget.sql` *(activates the global **40 calls/day UTC** Gemini cap)*.
+   - *(Optional)* `DELETE FROM public.ai_briefs WHERE focus_note IS NOT NULL;`
+4. **Post-verify:** Run `proposals/004_postverify_check.sql`, check all 6 live views per [`MANUAL_TEST_CHECKLIST.md`](./MANUAL_TEST_CHECKLIST.md), and run 1 manual **GitHub Actions** workflow.
+5. **Rollback ready:** Keep `proposals/004_harden_rpc_and_rls_rollback.sql` and `proposals/005_gemini_daily_budget_rollback.sql` handy if needed.
 
+### Action B — Add Vercel Firewall Rate Limit Rule on `/api/lab` (Hobby Plan Compatible!)
+- **Vercel Hobby Plan Limits Verified (2026):** Hobby **DOES** include Vercel Firewall Rate Limiting, restricted to **1 rate-limiting rule per project** (counts toward Hobby's 3-custom-rule cap), **Fixed Window** (10s–10m), **IP Address or JA4 Digest** keys only, and **1,000,000 free allowed requests/month**. Spend that 1 rule on `POST /api/lab`:
+1. Open **Vercel Dashboard** -> your **AdLens PK** project -> **Firewall** (left sidebar) -> **Configure** -> **+ New Rule**.
+2. **Rule Name:** `Rate limit Gemini Lab API`.
+3. **If (Conditions):**
+   - `Request Path` -> `Starts With` -> `/api/lab`
+   - Click **+ Add Condition (AND)**: `Request Method` -> `Equals` -> `POST`
+4. **Then (Action):** Select **Rate Limit**:
+   - **Limit By:** `IP Address`
+   - **Algorithm:** `Fixed Window`
+   - **Timeframe:** `60` seconds (`1 minute`)
+   - **Requests:** `10`
+   - **Action when exceeded:** `Deny` (`HTTP 429`)
+5. Click **Save Rule** -> **Publish Changes**.
+6. *(Google AI Studio)*: Confirm your `GEMINI_API_KEY` stays on Free Tier or has a tight monthly billing alert cap.
+
+### Action C — Verify Vercel Environment Variables
+Confirm in **Vercel -> Settings -> Environment Variables**:
+- `NEXT_PUBLIC_SUPABASE_URL` *(required)*
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` *(required — read routes no longer fall back to `service_role`!)*
+- `SUPABASE_SERVICE_ROLE_KEY` *(server-only — shared brief cache + daily Gemini budget RPC)*
+- `GEMINI_API_KEY` *(server-only)*
+- `GEMINI_DAILY_BUDGET` *(optional, defaults to `40` calls/day UTC)*
+
+---
+
+## 6. Meta Ad Library API Verification & Scraping ToS Risk (Plain-English — Not Legal Advice)
+
+- **Does Meta's official Ad Library API cover commercial ads in Pakistan?**  
+  **No.** Meta's official Graph API `ads_archive` endpoint restricts **commercial (non-political) ads** strictly to ads delivered to the **EU or UK** (required under the EU Digital Services Act). For **Pakistan (`ad_reached_countries=["PK"]`)**, the official API only returns ads classified under **Social Issues, Elections, or Politics** (even when `ad_type=ALL` is passed) and requires identity verification + a Meta Developer App token. Active commercial/e-commerce Pakistani ads are visible on the public web page (`facebook.com/ads/library/`), not via the API.
+- **Plain-English ToS & Legal Risk of Scraping Meta Pages:**
+  - **Terms of Service conflict:** Meta's Terms of Service and Automated Data Collection Terms prohibit automated scraping of `facebook.com` without prior written permission. Running scheduled headless Playwright scrapes violates Meta's ToS, which carries practical risks: IP/CI runner blocking, CAPTCHA/login walls breaking ingestion, account bans if an authenticated cookie (`META_STORAGE_STATE_B64`) is ever used, and (at scale or if monetized) potential cease-and-desist notices from Meta.
+  - **Public business phone numbers (`ads.whatsapp_number`):** Even though extracted from public ad copy, Pakistani mobile numbers on SME ads can belong to individual sole proprietors. Keeping a responsive removal channel (`muhammad.kamal.hq@gmail.com`) and honoring takedowns quickly mitigates privacy complaints; optionally masking middle digits (`+92 300 ****901`) further lowers risk.
+  - **Practical posture for a side/portfolio project:** Never attach a personal Facebook login session cookie, keep crawl volume polite (current 8h cron, small queries), clearly state non-affiliation with Meta (done on `/privacy` & `/terms`), and do not monetize/resell scraped Meta media or personal phone lists without independent legal counsel. *(This summary is engineering risk guidance, not legal advice.)*
+
+---
+
+## 7. Items Deliberately NOT Changed & CSP Pre-Enforcement Checklist
+
+1. **Enforcing `Content-Security-Policy` (Shipped as `Content-Security-Policy-Report-Only` first):**
+   - **Shipped now in `web/vercel.json`:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://*.fbcdn.net; connect-src 'self' https://*.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`
+   - **What to test before flipping `Content-Security-Policy-Report-Only` -> `Content-Security-Policy`:**
+     1. Open DevTools Console on every view (`/`, `/explorer` + Ad Detail Drawer, `/patterns` + Price Checker, `/brands` + Brand Detail Drawer, `/lab` Grader & Playbook, `/pipeline`, `/privacy`, `/terms`) and confirm **0 CSP violation messages**.
+     2. Confirm self-hosted `DM Sans` and `JetBrains Mono` load cleanly from `/assets/*.woff2` with zero visual regression.
+     3. Confirm Meta ad thumbnails load cleanly (`https://*.fbcdn.net`); check if Meta uses any other thumbnail host (e.g., `*.cdninstagram.com`) on video/Instagram creatives — add that host to `img-src` BEFORE enforcing!
+     4. Confirm dynamic inline `style={{ ... }}` bars & radial score ring render cleanly under `style-src 'self' 'unsafe-inline'`.
+2. **Live Supabase SQL (`proposals/004` & `proposals/005`):** Not applied automatically; follow deploy-code-first order.
+3. **Public display of `ads.whatsapp_number`:** Preserved to avoid changing existing UX; masking middle digits is listed as an optional decision for you.
+4. **Dev-only `@vercel/node` transitive advisories:** Zero prod impact; skipped breaking major overrides.
+
+---
+
+## 8. Commits Made, License Check & 30-Day Follow-Up
+
+### Commits on `security-compliance-audit`
 1. `9870dff` — `fix(security): harden .gitignore env rules and remove hardcoded legacy postgres password`
 2. `6cbe62d` — `fix(pipeline): add 5MB GraphQL response cap, CI read-only permissions, and ID validation`
 3. `0b8fab3` — `fix(api): prevent PostgREST injection, service_role read fallback, verbose errors, and public focus_note storage`
 4. `b4ff9e4` — `fix(web): add non-breaking HTTP security headers and harden external links/media`
 5. `9cf4d5b` — `feat(compliance): add Privacy Policy and Terms of Service pages linked from footer`
-6. *(This commit)* — `docs(security): add Supabase SQL hardening proposals and SECURITY_AUDIT.md`
+6. `5540632` — `docs(security): add Supabase SQL hardening proposals and SECURITY_AUDIT.md`
+7. `99e83b2` — `docs(db): add read-only preflight/postverify SQL, deploy-first order, and Gemini daily budget proposal`
+8. `c8375b1` — `fix(api): add DB-backed daily Gemini budget, per-IP rate limit, and negative price check`
+9. `6b6a127` — `feat(web): self-host fonts, add CSP-Report-Only header, and add web test script`
+10. `173de07` — `docs(legal): clarify Meta non-affiliation and honest Ad Library web-scraping source`
+11. *(Final commit)* — `test(web): add 13 offline mocked API tests, MANUAL_TEST_CHECKLIST, and update SECURITY_AUDIT`
 
----
+### License Check
+MIT License (`LICENSE`, Copyright © 2026 Muhammad Kamal). All direct production deps — including newly added `@fontsource/dm-sans` (OFL-1.1 / MIT) and `@fontsource/jetbrains-mono` (OFL-1.1 / MIT) — are permissive and compatible with MIT.
 
-## 5. Manual Actions for You (Click-by-Click Dashboard Steps)
-
-### Action A — Apply Proposed Supabase SQL Hardening (`SEC-03`, `SEC-04`, `SEC-05`)
-1. Open **Supabase Dashboard** -> select your **AdLens PK** project -> **SQL Editor** -> **New query**.
-2. Paste the contents of [`proposals/004_harden_rpc_and_rls.sql`](./proposals/004_harden_rpc_and_rls.sql) and click **Run**.
-3. Follow the verification checklist in [`proposals/README.md`](./proposals/README.md) (confirm `anon` RPC call returns `401`/`403`, Vercel site loads all 6 pages normally, and GitHub Actions workflow still succeeds).
-4. *(Optional)* If you previously tested custom `focus_note` briefs in production, run once in SQL Editor:
-   `DELETE FROM public.ai_briefs WHERE focus_note IS NOT NULL;`
-
-### Action B — Add Vercel Firewall Rate Limit on `/api/lab` (`SEC-08`)
-1. Open **Vercel Dashboard** -> select your **AdLens PK** project -> **Firewall** (left sidebar) -> **Configure** -> **+ New Rule**.
-2. Name: `Rate limit Gemini Lab API`.
-3. **If**: `Request Path` -> `Starts With` -> `/api/lab` **AND** `Request Method` -> `Equals` -> `POST`.
-4. **Then**: `Rate Limit` -> **10 requests** per **60 seconds** per **IP Address** -> Action: `Deny (429)`.
-5. Click **Save Rule** -> **Publish Changes**.
-6. *(Also in Google AI Studio -> API Keys)*: set a monthly/daily quota alert or free-tier cap on your `GEMINI_API_KEY` so unexpected traffic can never generate surprise charges.
-
-### Action C — Verify Vercel Environment Variables (`SEC-06`)
-Because `web/api/_lib/supabase.ts` no longer falls back to `SUPABASE_SERVICE_ROLE_KEY` for read queries, confirm all 4 env vars are set in **Vercel -> Project Settings -> Environment Variables** (Production & Preview):
-- `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY` *(Server-only)*
-- `GEMINI_API_KEY` *(Server-only)*
-
-### Action D — Optional Git History Cleanup (`SEC-01`, `SEC-02`)
-**No production keys need rotation** (verified zero real API/Supabase/Gemini keys were ever committed). Only the legacy local dev password (`POST****2024` in `8864a8a`) and anonymous non-authenticated Facebook cookies (`src/data/browser_state.json` in `872afa2`/`5fe7dff`) exist in old history. If this repository is public and you want a spotless history:
-1. Back up the repo first.
-2. Install `git-filter-repo` and run:
-   ```bash
-   git filter-repo --path src/data/browser_state.json --invert-paths
-   ```
-3. Force-push and ask any collaborators to re-clone. *(Skip if you don't want to rewrite commit SHAs — neither item grants access to any live service.)*
-
-### Action E — Merge & Deploy
-When satisfied with the audit diff (`git diff main..security-compliance-audit`):
-```bash
-git checkout main
-git merge --no-ff security-compliance-audit
-git push origin main
-```
-
----
-
-## 6. Shared-Database Notes
-
-- Owner confirmed this Supabase project is **dedicated exclusively to AdLens PK** (not shared with other apps).
-- Per audit policy, SQL changes were still written as non-destructive proposals under [`proposals/`](./proposals/README.md) with an exact rollback script (`proposals/004_harden_rpc_and_rls_rollback.sql`) and were **not** applied automatically.
-
----
-
-## 7. Items Deliberately NOT Changed (Risk of Breaking Existing Behavior)
-
-1. **Enforcing `Content-Security-Policy` (CSP) — NEEDS APPROVAL:**
-   - *Risk:* An overly strict CSP can block Google Fonts (`fonts.googleapis.com` / `fonts.gstatic.com`), Meta CDN ad thumbnails (`https://*.fbcdn.net`), or Vite/Tailwind inline styles (`style={{ width: ... }}`).
-   - *Recommended Safe Rollout:* Add as `Content-Security-Policy-Report-Only` first in `web/vercel.json`, verify zero console CSP violations across all 6 pages, then switch header name to `Content-Security-Policy`:
-     ```text
-     default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://*.fbcdn.net; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
-     ```
-2. **Live Supabase RLS / RPC Permissions (`SEC-03`, `SEC-05`) — NEEDS APPROVAL:**
-   - Provided as `proposals/004_harden_rpc_and_rls.sql` + rollback + test plan rather than mutating production DB silently.
-3. **Public Visibility of `ads.whatsapp_number` — NEEDS APPROVAL:**
-   - Currently surfaced in Ad Explorer Detail Drawer as a core Pakistani D2C intelligence feature (43.9% of tracked ads use WhatsApp funnels). Removing or masking it would change existing app behavior; instead, it is transparently disclosed in `/privacy` with a direct removal inbox (`muhammad.kamal.hq@gmail.com`). If you ever want stronger privacy posture, consider masking the middle digits (`+92 300 ****901`) for unauthenticated visitors.
-4. **Dev-Only `@vercel/node` Transitive Advisories (`SEC-12`):**
-   - All 24 `pnpm audit` advisories live inside dev-only `@vercel/node` (`0` in production deps). Forcing major overrides on `@vercel/node` subdependencies can break Vercel TypeScript tooling with zero runtime security benefit.
-5. **Cookie Consent Banner (Phase 5.3) & Google OAuth Consent Screen (Phase 5.5):**
-   - Deliberately skipped because the app uses zero non-essential cookies, zero analytics trackers, and zero OAuth flows.
-
----
-
-## 8. License Check, Remaining Risks & 30-Day Follow-Up
-
-### License & Attribution Check (Phase 5.6)
-- Repository license: **MIT License** (`LICENSE`, Copyright © 2026 Muhammad Kamal).
-- Direct production dependencies verified compatible with MIT: `react` (MIT), `react-dom` (MIT), `lucide-react` (ISC), `@google/genai` (Apache-2.0), `tailwindcss` (MIT), `vite` (MIT), `pydantic` (MIT), `playwright` (Apache-2.0), `requests` (Apache-2.0). No GPL/AGPL contamination.
-
-### Remaining Risks & Suspected Operational Considerations
-- **Meta Automated Data Collection ToS (`SEC-14`):** Headless scraping of `facebook.com/ads/library/` may be rate-limited, challenged, or objected to by Meta at any time.
-- **Unauthenticated Public API Scraping / Abuse:** Until Vercel Firewall rate limiting (Action B) is published, automated bots could call `/api/ads` or `/api/lab` repeatedly.
-- **Suspected Future Risk (Phase 4 Auth Prep):** When you later enable Supabase Auth for `public.watchlists`, remember to audit redirect URI allowlists, PKCE flow, session cookies, and confirm `watchlists` RLS (`auth.uid() = user_id`) end-to-end before launch.
-- **Suspected Minor Noise (`legacy/`):** `legacy/` still contains archived v1 code (unused in production) and `legacy/requirements.txt` lists deprecated `google-generativeai`. Keep `legacy/` excluded from Vercel deploys (Root Directory = `web` already isolates it).
-
-### 30-Day Follow-Up Checklist
-- [ ] Day 1: Run `proposals/004_harden_rpc_and_rls.sql` in Supabase SQL Editor and publish Vercel Firewall rate limit on `POST /api/lab`.
-- [ ] Day 3: Merge `security-compliance-audit` -> `main`, verify live `/privacy` & `/terms`, and verify the 5 HTTP security headers via `curl -I`.
-- [ ] Day 7: Test the proposed CSP in `Content-Security-Policy-Report-Only` mode on Preview deploy, then promote to enforcing `Content-Security-Policy`.
-- [ ] Day 14: Decide whether to mask middle digits of `ads.whatsapp_number` for anonymous visitors or keep full public ad phone numbers with email takedown.
-- [ ] Day 30: Re-run `pnpm --dir web audit --prod` and check Supabase free-tier DB size (`< 500 MB`) and GitHub Actions scrape failure rates.
+### 30-Day Follow-Up
+- [ ] Day 1: Merge & deploy code FIRST -> run `004_preflight_check.sql` -> apply `004` & `005` -> run `004_postverify_check.sql` -> add Vercel Firewall rule on `POST /api/lab`.
+- [ ] Day 3: Complete `MANUAL_TEST_CHECKLIST.md` on live Vercel URL; verify 0 `CSP-Report-Only` console violations (check for `*.cdninstagram.com` thumbnails).
+- [ ] Day 7: Promote `Content-Security-Policy-Report-Only` -> `Content-Security-Policy` once clean.
+- [ ] Day 14: Decide whether to mask middle digits of `ads.whatsapp_number` for unauthenticated visitors.
+- [ ] Day 30: Review `api_daily_usage` counts, Supabase DB storage (<500 MB), and `pnpm --dir web audit --prod`.

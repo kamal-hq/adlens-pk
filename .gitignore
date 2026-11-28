@@ -19,6 +19,7 @@ env/
 # Node / Next.js / Vercel (web/)
 node_modules/
 .next/
+.test-dist/
 out/
 .vercel/
 npm-debug.log*
