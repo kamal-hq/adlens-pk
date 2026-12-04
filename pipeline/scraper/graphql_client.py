@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import random
 import tempfile
 import urllib.parse
@@ -18,6 +19,8 @@ from pipeline.scraper.dom_fallback import extract_dom_fallback_ads
 from pipeline.scraper.parser import find_ad_nodes, parse_graphql_ad_node, parse_json_stream
 
 logger = logging.getLogger(__name__)
+
+_MAX_GRAPHQL_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MB safety cap per response
 
 _LAUNCH_ARGS = [
     "--disable-blink-features=AutomationControlled",
@@ -44,6 +47,10 @@ def _resolve_storage_state_file() -> Optional[Path]:
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".json", prefix="meta_state_")
         tmp.write(decoded)
         tmp.close()
+        try:
+            os.chmod(tmp.name, 0o600)
+        except OSError:
+            pass
         return Path(tmp.name)
     except Exception as exc:
         logger.warning("Failed to decode META_STORAGE_STATE_B64: %s", exc)
@@ -95,7 +102,11 @@ async def scrape_meta_graphql(
                 if response.status != 200:
                     return
                 try:
-                    text = await response.text()
+                    raw_bytes = await response.body()
+                    if len(raw_bytes) > _MAX_GRAPHQL_RESPONSE_BYTES:
+                        logger.warning("Skipping oversized GraphQL response (%d bytes)", len(raw_bytes))
+                        return
+                    text = raw_bytes.decode("utf-8", errors="replace")
                 except Exception:
                     return
                 graphql_responses += 1

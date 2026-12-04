@@ -1,6 +1,17 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
 import { formatPkr, getMonogram, INDUSTRY_LABELS } from './_lib/analytics.js'
+import {
+  ALLOWED_INDUSTRIES,
+  maskPhoneInUrl,
+  maskPhoneNumber,
+  maskPhoneNumbersInText,
+  sanitizeHttpUrl,
+  sanitizeSearchQuery,
+  sendServerError,
+  validateAllowlist,
+  validateSafeId,
+} from './_lib/validation.js'
 
 interface BrandViewRow {
   page_id: string
@@ -26,8 +37,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     // Brand detail mode: /api/brands?page_id=<id>
-    const pageId = typeof req.query.page_id === 'string' ? req.query.page_id.trim() : ''
-    if (pageId) {
+    if (req.query.page_id !== undefined) {
+      const pageId = validateSafeId(req.query.page_id)
+      if (!pageId) {
+        return res.status(400).json({ error: 'Invalid brand ID.' })
+      }
       const [{ data: brandRows }, { data: brandAds }] = await Promise.all([
         sbFetch<BrandViewRow[]>('v_brand_intelligence', {
           params: { select: '*', page_id: `eq.${pageId}`, limit: 1 },
@@ -52,7 +66,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           page_id: b.page_id,
           name: b.page_name,
           initials: getMonogram(b.page_name),
-          page_url: b.page_url,
+          page_url: maskPhoneInUrl(sanitizeHttpUrl(b.page_url, false)),
           industry_slug: b.primary_industry,
           industry: INDUSTRY_LABELS[b.primary_industry] ?? b.primary_industry,
           page_like_count: b.page_like_count,
@@ -65,14 +79,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           median_price: formatPkr(b.median_pkr),
           momentum: b.active_ads_count >= 5 || b.max_variants >= 4 ? 'Scaling' : 'Steady',
         },
-        ads: brandAds ?? [],
+        ads: (brandAds ?? []).map((a) => ({
+          ...a,
+          ad_copy: maskPhoneNumbersInText(typeof a.ad_copy === 'string' ? a.ad_copy : ''),
+          headline: typeof a.headline === 'string' && a.headline ? maskPhoneNumbersInText(a.headline) : null,
+          ...(typeof a.whatsapp_number === 'string' ? { whatsapp_number: maskPhoneNumber(a.whatsapp_number) } : {}),
+          ...(typeof a.link_url === 'string' ? { link_url: maskPhoneInUrl(sanitizeHttpUrl(a.link_url, false)) } : {}),
+        })),
       })
     }
 
     // Directory list mode
-    const q = typeof req.query.q === 'string' ? req.query.q.trim() : ''
-    const industry = typeof req.query.industry === 'string' && req.query.industry !== 'all' ? req.query.industry : ''
-    const limit = Math.min(100, Math.max(10, Number(req.query.limit) || 50))
+    const q = sanitizeSearchQuery(req.query.q)
+    const industry = validateAllowlist(req.query.industry, ALLOWED_INDUSTRIES)
+    const limit = Math.min(100, Math.max(10, Math.floor(Number(req.query.limit) || 50)))
 
     const params: Record<string, string | number | undefined> = {
       select: '*',
@@ -81,8 +101,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     if (industry) params.primary_industry = `eq.${industry}`
     if (q) {
-      const safe = q.replace(/[(),]/g, ' ').trim()
-      if (safe) params.page_name = `ilike.*${safe}*`
+      params.page_name = `ilike.*${q}*`
     }
 
     const { data } = await sbFetch<BrandViewRow[]>('v_brand_intelligence', { params })
@@ -105,7 +124,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     setCorsAndCache(res, 60)
     return res.status(200).json({ items, total: items.length })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected server error'
-    return res.status(500).json({ error: message })
+    return sendServerError(res, 'brands', err)
   }
 }

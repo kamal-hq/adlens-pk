@@ -32,7 +32,7 @@ Tracks **Cash on Delivery (COD)**, **Open-Parcel trust signals**, **Click-to-Wha
 2. **Ad Explorer** — Multi-facet searchable library (industry, active status, 30d+ survivors, COD, WhatsApp, Free Delivery, language, media format) + Slide-Over Ad Detail Drawer with snapshot timeline and direct Meta Ad Library link.
 3. **Winning Patterns & PKR Pricing** — Survivor lift analytics (COD lift, WhatsApp vs Website survival, whitespace hook opportunities) + 6-band PKR distribution & interactive **Price Positioning Checker**.
 4. **Brands** — Tracked Pakistani advertiser directory + clickable Brand Detail Drawer with creative gallery and commercial signals.
-5. **Ad Copy Lab** — Honest `statistical_v1` Copy Grader benchmarked against live category survivors + **Gemini 2.5 Flash** Tactical Playbook (cached 6h in Supabase).
+5. **Ad Copy Lab** — Honest `statistical_v1` Copy Grader benchmarked against live category survivors + **Gemini 2.5 Flash** Tactical Playbook (cached 6h in Supabase; rate-limited to `40 calls/day` globally resetting at `00:00 UTC (05:00 Pakistan time)` and `5 calls / 15 min` per IP).
 6. **Pipeline Health** — Transparent live audit of scheduled GitHub Actions runs, dataset growth, acceptance rate, and Quality Gate rejection breakdown.
 
 ---

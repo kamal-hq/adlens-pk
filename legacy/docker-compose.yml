@@ -5,9 +5,9 @@ services:
     image: postgres:15-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: adlens
-      POSTGRES_PASSWORD: adlens_pk_2024
-      POSTGRES_DB: adlens_db
+      POSTGRES_USER: ${POSTGRES_USER:-adlens}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-adlens_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     expose:
@@ -26,7 +26,7 @@ services:
       - META_API_TOKEN=${META_API_TOKEN}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - USE_MOCK_DATA=False
-      - DATABASE_URL=postgresql://adlens:adlens_pk_2024@db:5432/adlens_db
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-adlens}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-adlens_db}
     ports:
       - "8501:8501"
     expose:

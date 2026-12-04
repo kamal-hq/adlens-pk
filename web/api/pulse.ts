@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
 import { getMonogram, HOOK_LABELS, INDUSTRY_LABELS } from './_lib/analytics.js'
+import { ALLOWED_INDUSTRIES, sendServerError, validateAllowlist } from './_lib/validation.js'
 
 interface AdRow {
   ad_archive_id: string
@@ -38,7 +39,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const industry = typeof req.query.industry === 'string' && req.query.industry !== 'all' ? req.query.industry : ''
+    const industry = validateAllowlist(req.query.industry, ALLOWED_INDUSTRIES)
     const days = Math.min(90, Math.max(7, Number(req.query.days) || 30))
 
     const adParams: Record<string, string | number> = {
@@ -181,7 +182,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       last_sync_at: recentRuns?.[0]?.finished_at ?? recentRuns?.[0]?.started_at ?? null,
     })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected server error'
-    return res.status(500).json({ error: message })
+    return sendServerError(res, 'pulse', err)
   }
 }

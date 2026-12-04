@@ -4,6 +4,7 @@ import {
   ExternalLink, Filter, Gauge, HeartPulse, LayoutDashboard, Menu,
   PackageSearch, RefreshCw, Search, Sparkles, TrendingUp, X, Zap,
 } from 'lucide-react'
+import { PrivacyPolicyPage, TermsOfServicePage } from './components/LegalPages'
 import {
   apiCheckPrice,
   apiGenerateBrief,
@@ -31,7 +32,28 @@ import {
   type PulseResponse,
 } from './lib/api'
 
-type Page = 'pulse' | 'explorer' | 'patterns' | 'brands' | 'lab' | 'pipeline'
+type Page = 'pulse' | 'explorer' | 'patterns' | 'brands' | 'lab' | 'pipeline' | 'privacy' | 'terms'
+
+function maskPhoneDisplay(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const s = raw.normalize('NFKC').trim()
+  if (!s) return null
+  if (s.includes('****')) return s
+  const m = s.match(/^(?:\+92|0092|92|0)[\s.\-]?(3\d{2})[\s.\-]?(\d{3})[\s.\-]?(\d{4})$/)
+  if (m) return `+92 ${m[1]} ****${m[3].slice(-3)}`
+  const digits = s.replace(/\D/g, '')
+  if (digits.length >= 10) return `${s.startsWith('+') ? '+' : ''}${digits.slice(0, 2)} ${digits.slice(2, 5)} ****${digits.slice(-3)}`
+  if (digits.length >= 7) return `${digits.slice(0, 3)}****${digits.slice(-3)}`
+  return '****'
+}
+
+function getInitialPage(): Page {
+  if (typeof window === 'undefined') return 'pulse'
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase()
+  if (path === '/privacy') return 'privacy'
+  if (path === '/terms') return 'terms'
+  return 'pulse'
+}
 
 const nav = [
   ['pulse', 'Market pulse', LayoutDashboard],
@@ -112,6 +134,21 @@ function Sidebar({
             </div>
           </div>
           <div className="beta">PK DATASET <b>V2</b></div>
+          <div className="sideLegal">
+            <button
+              className={page === 'privacy' ? 'activeLegal' : ''}
+              onClick={() => { setPage('privacy'); close() }}
+            >
+              Privacy
+            </button>
+            <span>·</span>
+            <button
+              className={page === 'terms' ? 'activeLegal' : ''}
+              onClick={() => { setPage('terms'); close() }}
+            >
+              Terms
+            </button>
+          </div>
         </div>
       </aside>
     </>
@@ -233,6 +270,7 @@ function CreativeFrame({
           src={ad.media_thumb_url!}
           alt={`${ad.monogram} ad creative`}
           loading="lazy"
+          referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
         />
       ) : (
@@ -642,7 +680,7 @@ function Explorer({ globalIndustry }: { globalIndustry: string }) {
                 ['Survival', `${selected.days} days (${selected.is_active ? 'Active' : 'Ended'})`],
                 ['Variants', `×${selected.variants}`],
                 ['CTA', selected.cta],
-                ['WhatsApp', selected.whatsapp_number || (selected.signals.includes('WhatsApp') ? 'Direct WA link' : '—')],
+                ['WhatsApp', maskPhoneDisplay(selected.whatsapp_number) || (selected.signals.includes('WhatsApp') ? 'Direct WA link' : '—')],
                 ['Landing domain', selected.domain || 'Facebook / Direct'],
                 ['Platforms', selected.platforms.join(', ') || 'Meta'],
               ].map(([k, v]) => (
@@ -660,7 +698,7 @@ function Explorer({ globalIndustry }: { globalIndustry: string }) {
               className="primaryButton full"
               href={selected.meta_library_url}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
             >
               View on Meta Ad Library <ExternalLink size={15} />
             </a>
@@ -1309,12 +1347,29 @@ function PipelinePage() {
 }
 
 export default function App() {
-  const [page, setPage] = useState<Page>('pulse')
+  const [page, setPageState] = useState<Page>(getInitialPage)
   const [menu, setMenu] = useState(false)
   const [globalIndustry, setGlobalIndustry] = useState('all')
   const [selectedBrandId, setSelectedBrandId] = useState<string | null>(null)
   const [syncText, setSyncText] = useState('Connecting...')
   const [seasonLabel, setSeasonLabel] = useState('Live PK market')
+
+  const setPage = (next: Page) => {
+    setPageState(next)
+    if (typeof window !== 'undefined') {
+      const targetPath = next === 'privacy' ? '/privacy' : next === 'terms' ? '/terms' : '/'
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath)
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  useEffect(() => {
+    const onPop = () => setPageState(getInitialPage())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   const titles: Record<Page, string> = {
     pulse: 'Market pulse',
@@ -1323,6 +1378,8 @@ export default function App() {
     brands: 'Brands',
     lab: 'Ad copy lab',
     pipeline: 'Pipeline health',
+    privacy: 'Privacy policy',
+    terms: 'Terms of service',
   }
 
   return (
@@ -1363,6 +1420,26 @@ export default function App() {
           )}
           {page === 'lab' && <Lab globalIndustry={globalIndustry} />}
           {page === 'pipeline' && <PipelinePage />}
+          {page === 'privacy' && <PrivacyPolicyPage onBack={() => setPage('pulse')} />}
+          {page === 'terms' && <TermsOfServicePage onBack={() => setPage('pulse')} />}
+          <footer className="appFooter">
+            <span>AdLens PK · Independent Pakistani Ad Intelligence · MIT License</span>
+            <div className="footerLinks">
+              <a
+                href="/privacy"
+                onClick={(e) => { e.preventDefault(); setPage('privacy') }}
+              >
+                Privacy Policy
+              </a>
+              <span>·</span>
+              <a
+                href="/terms"
+                onClick={(e) => { e.preventDefault(); setPage('terms') }}
+              >
+                Terms of Service
+              </a>
+            </div>
+          </footer>
         </main>
       </div>
     </div>

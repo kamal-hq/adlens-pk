@@ -6,6 +6,12 @@ import {
   HOOK_LABELS,
   INDUSTRY_LABELS,
 } from './_lib/analytics.js'
+import {
+  ALLOWED_INDUSTRIES,
+  parseJsonBody,
+  sendServerError,
+  validateAllowlist,
+} from './_lib/validation.js'
 
 interface PatternAdRow {
   days_active: number | null
@@ -26,19 +32,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     // POST /api/patterns -> Interactive PKR Price Positioning Checker
     if (req.method === 'POST') {
-      const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {}
-      const industry = typeof body.industry === 'string' && body.industry !== 'all' ? body.industry : 'fashion'
-      const pricePkr = Number(String(body.price_pkr ?? '').replace(/[^0-9.]/g, ''))
-      if (!Number.isFinite(pricePkr) || pricePkr <= 0) {
+      const body = parseJsonBody(req.body)
+      if (!body) {
+        return res.status(400).json({ error: 'Invalid JSON request body.' })
+      }
+      const industry = validateAllowlist(body.industry, ALLOWED_INDUSTRIES) || 'fashion'
+      const rawPriceStr = String(body.price_pkr ?? '').replace(/,/g, '').replace(/(?:rs\.?|pkr)\s*/gi, '').trim()
+      const pricePkr = Number(rawPriceStr)
+      if (!rawPriceStr || !Number.isFinite(pricePkr) || pricePkr <= 0 || pricePkr > 1_000_000_000) {
         return res.status(400).json({ error: 'Please enter a valid positive PKR price.' })
       }
 
       const params: Record<string, string | number> = {
         select: 'price_pkr',
         price_pkr: 'not.is.null',
+        industry: `eq.${industry}`,
         limit: 2000,
       }
-      if (industry !== 'all') params.industry = `eq.${industry}`
 
       const { data } = await sbFetch<Array<{ price_pkr: number }>>('ads', { params })
       const prices = (data ?? []).map((r) => r.price_pkr).filter((p) => p > 0)
@@ -49,14 +59,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(405).json({ error: 'Method not allowed' })
     }
 
-    const industry = typeof req.query.industry === 'string' && req.query.industry !== 'all' ? req.query.industry : 'fashion'
-    const minDays = Math.max(7, Number(req.query.min_days) || 30)
+    const industry = validateAllowlist(req.query.industry, ALLOWED_INDUSTRIES) || 'fashion'
+    const minDays = Math.min(365, Math.max(7, Math.floor(Number(req.query.min_days) || 30)))
 
     const params: Record<string, string | number> = {
       select: 'days_active,has_cod,has_whatsapp,has_free_delivery,hook_type,media_type,price_pkr',
+      industry: `eq.${industry}`,
       limit: 2000,
     }
-    if (industry !== 'all') params.industry = `eq.${industry}`
 
     const { data } = await sbFetch<PatternAdRow[]>('ads', { params })
     const allAds = data ?? []
@@ -127,7 +137,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       price_stats: priceBreakdown,
     })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected server error'
-    return res.status(500).json({ error: message })
+    return sendServerError(res, 'patterns', err)
   }
 }
