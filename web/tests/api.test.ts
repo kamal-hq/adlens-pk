@@ -20,6 +20,7 @@ import brandsHandler from '../api/brands.js'
 import labHandler from '../api/lab.js'
 import pipelineHandler from '../api/pipeline.js'
 import { resetPerIpBucketsForTests } from '../api/_lib/rateLimit.js'
+import { maskPhoneInUrl, maskPhoneNumber, maskPhoneNumbersInText } from '../api/_lib/validation.js'
 
 interface MockCall {
   url: string
@@ -407,6 +408,7 @@ test('View 5 (Lab Brief): returns friendly HTTP 429 when DB daily Gemini budget 
     assert.equal(out.statusCode, 429)
     assert.equal(out.body.budget_exceeded, true)
     assert.match(String(out.body.error), /40\/40/)
+    assert.match(String(out.body.error), /00:00 UTC \(05:00 Pakistan time\)/)
   },
 ))
 
@@ -552,5 +554,114 @@ test('Security (SEC-06 & SEC-09): missing ANON key never falls back to service_r
     const errMsg = String(out.body.error || '')
     assert.ok(!errMsg.includes('SUPABASE'), 'Error response must not leak env var names')
     assert.ok(!errMsg.includes('svc_must_not_be_used'), 'Error response must not leak key values')
+  },
+))
+
+// ---------------------------------------------------------------------------
+// 8. Public Phone / WhatsApp Masking (Unit + API List/Detail/Brand Drawers)
+// ---------------------------------------------------------------------------
+test('Privacy: maskPhoneNumber, maskPhoneNumbersInText, and maskPhoneInUrl mask PK numbers while keeping PKR prices', () => {
+  assert.equal(maskPhoneNumber('+92 300 4128901'), '+92 300 ****901')
+  assert.equal(maskPhoneNumber('0300-4128901'), '+92 300 ****901')
+  assert.equal(maskPhoneNumber('03214128901'), '+92 321 ****901')
+  assert.equal(maskPhoneNumber('0092 345 1234567'), '+92 345 ****567')
+  assert.equal(maskPhoneNumber('𝟎𝟑𝟎𝟎 𝟒𝟏𝟐𝟖𝟗𝟎𝟏'), '+92 300 ****901')
+  assert.equal(maskPhoneNumber('+92 300 ****901'), '+92 300 ****901')
+  assert.equal(maskPhoneNumber(null), null)
+
+  const sampleText = 'Winter Suit Rs. 2,999/- & Free Delivery in 2026! Call 0300-4128901 or +92 321 7654321 or landline 042-35761234 or https://wa.me/923004128901'
+  const maskedText = maskPhoneNumbersInText(sampleText)
+  assert.ok(maskedText.includes('Rs. 2,999/-'), 'PKR price must not be altered')
+  assert.ok(maskedText.includes('2026'), 'Year must not be altered')
+  assert.ok(maskedText.includes('+92 300 ****901'))
+  assert.ok(maskedText.includes('+92 321 ****321'))
+  assert.ok(maskedText.includes('+92 42 ****234'))
+  assert.ok(maskedText.includes('wa.me/92300****901'))
+  assert.ok(!maskedText.includes('4128901'))
+  assert.ok(!maskedText.includes('7654321'))
+  assert.ok(!maskedText.includes('35761234'))
+
+  assert.equal(maskPhoneInUrl('https://wa.me/923004128901'), 'https://wa.me/92300****901')
+  const apiWa = maskPhoneInUrl('https://api.whatsapp.com/send?phone=923004128901&text=Call+03217654321')
+  assert.ok(apiWa && !apiWa.includes('923004128901') && !apiWa.includes('03217654321'))
+  assert.equal(maskPhoneInUrl('https://fashiondrop.pk/sale'), 'https://fashiondrop.pk/sale')
+})
+
+test('View 2 (Explorer + Detail Drawer): masks WhatsApp numbers across API list & detail JSON', withMockEnvAndFetch(
+  {},
+  (call) => {
+    const rawAd = {
+      ...SAMPLE_AD,
+      ad_copy: 'Order Rs. 2,499 COD. WhatsApp 0300-4128901 or 𝟎𝟑𝟐𝟏-𝟕𝟔𝟓𝟒𝟑𝟐𝟏 now!',
+      headline: 'Call +92 345 9876543 today',
+      link_url: 'https://wa.me/923004128901',
+      whatsapp_number: '+92 300 4128901',
+    }
+    if (call.url.includes('/rest/v1/ad_snapshots')) {
+      return jsonResponse([{ snapshot_date: '2026-11-27', is_active: true, days_active: 48, collation_count: 6 }])
+    }
+    return jsonResponse([rawAd], 200, { 'content-range': '0-0/1' })
+  },
+  async () => {
+    const listOut = makeRes()
+    await adsHandler(makeReq({ query: {} }), listOut.res)
+    assert.equal(listOut.statusCode, 200)
+    const item = (listOut.body.items as Array<Record<string, unknown>>)[0]
+    assert.equal(item.whatsapp_number, '+92 300 ****901')
+    assert.equal(item.link_url, 'https://wa.me/92300****901')
+    assert.ok(String(item.copy).includes('Rs. 2,499'))
+    const serializedList = JSON.stringify(listOut.body)
+    assert.ok(!serializedList.includes('4128901'))
+    assert.ok(!serializedList.includes('7654321'))
+    assert.ok(!serializedList.includes('9876543'))
+
+    const detailOut = makeRes()
+    await adsHandler(makeReq({ query: { id: SAMPLE_AD.ad_archive_id } }), detailOut.res)
+    assert.equal(detailOut.statusCode, 200)
+    const adObj = detailOut.body.ad as Record<string, unknown>
+    assert.equal(adObj.whatsapp_number, '+92 300 ****901')
+    const serializedDetail = JSON.stringify(detailOut.body)
+    assert.ok(!serializedDetail.includes('4128901'))
+    assert.ok(!serializedDetail.includes('7654321'))
+    assert.ok(!serializedDetail.includes('9876543'))
+  },
+))
+
+test('View 4 (Brands + Drawer): masks inline phone numbers in Brand Detail Drawer ad copies and URLs', withMockEnvAndFetch(
+  {},
+  (call) => {
+    if (call.url.includes('v_brand_intelligence')) {
+      return jsonResponse([{
+        page_id: SAMPLE_AD.page_id,
+        page_name: SAMPLE_AD.page_name,
+        page_url: 'https://wa.me/923004128901',
+        primary_industry: 'fashion',
+        page_like_count: 2806,
+        active_ads_count: 6,
+        total_ads_seen: 8,
+        max_variants: 6,
+        first_seen_at: '2026-11-22T00:00:00Z',
+        last_seen_at: '2026-11-28T00:00:00Z',
+        avg_days_active: 48,
+        cod_pct: 100,
+        whatsapp_pct: 100,
+        median_pkr: 2499,
+      }])
+    }
+    return jsonResponse([{
+      ...SAMPLE_AD,
+      ad_copy: 'DM on WhatsApp 0300 4128901 for Rs. 2,499',
+      headline: 'Reach us at +92 321 7654321',
+    }])
+  },
+  async () => {
+    const out = makeRes()
+    await brandsHandler(makeReq({ query: { page_id: SAMPLE_AD.page_id } }), out.res)
+    assert.equal(out.statusCode, 200)
+    const serialized = JSON.stringify(out.body)
+    assert.ok(!serialized.includes('4128901'))
+    assert.ok(!serialized.includes('7654321'))
+    assert.ok(serialized.includes('+92 300 ****901'))
+    assert.ok(serialized.includes('+92 321 ****321'))
   },
 ))

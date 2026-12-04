@@ -3,6 +3,9 @@ import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
 import { formatPkr, getMonogram, INDUSTRY_LABELS } from './_lib/analytics.js'
 import {
   ALLOWED_INDUSTRIES,
+  maskPhoneInUrl,
+  maskPhoneNumber,
+  maskPhoneNumbersInText,
   sanitizeHttpUrl,
   sanitizeSearchQuery,
   sendServerError,
@@ -63,7 +66,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           page_id: b.page_id,
           name: b.page_name,
           initials: getMonogram(b.page_name),
-          page_url: sanitizeHttpUrl(b.page_url, false),
+          page_url: maskPhoneInUrl(sanitizeHttpUrl(b.page_url, false)),
           industry_slug: b.primary_industry,
           industry: INDUSTRY_LABELS[b.primary_industry] ?? b.primary_industry,
           page_like_count: b.page_like_count,
@@ -76,7 +79,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           median_price: formatPkr(b.median_pkr),
           momentum: b.active_ads_count >= 5 || b.max_variants >= 4 ? 'Scaling' : 'Steady',
         },
-        ads: brandAds ?? [],
+        ads: (brandAds ?? []).map((a) => ({
+          ...a,
+          ad_copy: maskPhoneNumbersInText(typeof a.ad_copy === 'string' ? a.ad_copy : ''),
+          headline: typeof a.headline === 'string' && a.headline ? maskPhoneNumbersInText(a.headline) : null,
+          ...(typeof a.whatsapp_number === 'string' ? { whatsapp_number: maskPhoneNumber(a.whatsapp_number) } : {}),
+          ...(typeof a.link_url === 'string' ? { link_url: maskPhoneInUrl(sanitizeHttpUrl(a.link_url, false)) } : {}),
+        })),
       })
     }
 

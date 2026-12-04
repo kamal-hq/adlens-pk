@@ -34,6 +34,19 @@ import {
 
 type Page = 'pulse' | 'explorer' | 'patterns' | 'brands' | 'lab' | 'pipeline' | 'privacy' | 'terms'
 
+function maskPhoneDisplay(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const s = raw.normalize('NFKC').trim()
+  if (!s) return null
+  if (s.includes('****')) return s
+  const m = s.match(/^(?:\+92|0092|92|0)[\s.\-]?(3\d{2})[\s.\-]?(\d{3})[\s.\-]?(\d{4})$/)
+  if (m) return `+92 ${m[1]} ****${m[3].slice(-3)}`
+  const digits = s.replace(/\D/g, '')
+  if (digits.length >= 10) return `${s.startsWith('+') ? '+' : ''}${digits.slice(0, 2)} ${digits.slice(2, 5)} ****${digits.slice(-3)}`
+  if (digits.length >= 7) return `${digits.slice(0, 3)}****${digits.slice(-3)}`
+  return '****'
+}
+
 function getInitialPage(): Page {
   if (typeof window === 'undefined') return 'pulse'
   const path = window.location.pathname.replace(/\/+$/, '').toLowerCase()
@@ -667,7 +680,7 @@ function Explorer({ globalIndustry }: { globalIndustry: string }) {
                 ['Survival', `${selected.days} days (${selected.is_active ? 'Active' : 'Ended'})`],
                 ['Variants', `×${selected.variants}`],
                 ['CTA', selected.cta],
-                ['WhatsApp', selected.whatsapp_number || (selected.signals.includes('WhatsApp') ? 'Direct WA link' : '—')],
+                ['WhatsApp', maskPhoneDisplay(selected.whatsapp_number) || (selected.signals.includes('WhatsApp') ? 'Direct WA link' : '—')],
                 ['Landing domain', selected.domain || 'Facebook / Direct'],
                 ['Platforms', selected.platforms.join(', ') || 'Meta'],
               ].map(([k, v]) => (

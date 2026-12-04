@@ -120,3 +120,97 @@ export function sendServerError(res: VercelResponse, route: string, err: unknown
     error: 'Unable to process this request right now. Please try again shortly.',
   })
 }
+
+const PK_MOBILE_EXACT_RE = /^(?:\+92|0092|92|0)[\s.\-]?(3\d{2})[\s.\-]?(\d{3})[\s.\-]?(\d{4})$/
+const PK_MOBILE_INLINE_RE = /(?:\+92|0092|\b92|\b0)[\s.\-]?(3\d{2})[\s.\-]?(\d{3})[\s.\-]?(\d{4})\b/g
+const PK_LANDLINE_INLINE_RE = /(?:\+92|0092|\b0)[\s.\-]?(21|42|51|41|61|91|71|81)[\s.\-]?(\d{3,4})[\s.\-]?(\d{4})\b/g
+const WA_LINK_INLINE_RE = /((?:wa\.me\/|whatsapp\.com\/send\?[^#\s]*?phone=))(\+?\d{7,15})/gi
+
+function maskRawDigits(digits: string): string {
+  if (digits.length < 7) return '****'
+  const prefixLen = Math.min(5, digits.length - 3)
+  return `${digits.slice(0, prefixLen)}****${digits.slice(-3)}`
+}
+
+/**
+ * Mask a standalone Pakistani mobile/WhatsApp or phone number for public display
+ * (e.g. "+92 300 4128901" or "0300-4128901" -> "+92 300 ****901").
+ * Full raw values stay strictly in Supabase Postgres.
+ */
+export function maskPhoneNumber(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null
+  const s = raw.normalize('NFKC').trim()
+  if (!s) return null
+  if (s.includes('****')) return s
+
+  const m = s.match(PK_MOBILE_EXACT_RE)
+  if (m) {
+    return `+92 ${m[1]} ****${m[3].slice(-3)}`
+  }
+
+  const digits = s.replace(/\D/g, '')
+  if (digits.length >= 10) {
+    return `${s.startsWith('+') ? '+' : ''}${digits.slice(0, 2)} ${digits.slice(2, 5)} ****${digits.slice(-3)}`
+  }
+  if (digits.length >= 7) {
+    return `${digits.slice(0, 3)}****${digits.slice(-3)}`
+  }
+  if (digits.length >= 4) {
+    return `****${digits.slice(-2)}`
+  }
+  return '****'
+}
+
+/**
+ * Mask inline Pakistani mobile numbers, area-coded landlines, and wa.me phone links
+ * inside public ad copy/headlines while leaving PKR prices and years untouched.
+ */
+export function maskPhoneNumbersInText(text: string | null | undefined): string {
+  if (!text || typeof text !== 'string') return ''
+  let out = text.normalize('NFKC')
+
+  // Mask wa.me / whatsapp.com URLs first so inline mobile regex doesn't insert spaces inside URLs.
+  out = out.replace(
+    WA_LINK_INLINE_RE,
+    (_full, prefix: string, num: string) => `${prefix}${maskRawDigits(num)}`,
+  )
+  out = out.replace(
+    PK_MOBILE_INLINE_RE,
+    (_full, op: string, _mid: string, last4: string) => `+92 ${op} ****${last4.slice(-3)}`,
+  )
+  out = out.replace(
+    PK_LANDLINE_INLINE_RE,
+    (_full, area: string, _mid: string, last4: string) => `+92 ${area} ****${last4.slice(-3)}`,
+  )
+  return out
+}
+
+/**
+ * Mask any WhatsApp phone digits inside wa.me or api.whatsapp.com landing URLs.
+ */
+export function maskPhoneInUrl(url: string | null): string | null {
+  if (!url) return null
+  try {
+    const u = new URL(url)
+    const host = u.hostname.toLowerCase()
+    if (host === 'wa.me' || host.endsWith('.wa.me')) {
+      u.pathname = u.pathname.replace(/\+?(\d{7,15})/, (_m, d: string) => maskRawDigits(d))
+    }
+    const phoneParam = u.searchParams.get('phone')
+    if (phoneParam) {
+      const digits = phoneParam.replace(/\D/g, '')
+      if (digits.length >= 7) {
+        u.searchParams.set('phone', maskRawDigits(digits))
+      }
+    }
+    if (host.endsWith('whatsapp.com') && u.searchParams.has('text')) {
+      const textParam = u.searchParams.get('text')
+      if (textParam) {
+        u.searchParams.set('text', maskPhoneNumbersInText(textParam))
+      }
+    }
+    return u.toString()
+  } catch {
+    return null
+  }
+}

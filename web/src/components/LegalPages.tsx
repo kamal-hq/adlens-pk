@@ -76,10 +76,13 @@ export function PrivacyPolicyPage({ onBack }: { onBack: () => void }) {
             format, and commercial signals (PKR pricing, Cash on Delivery, WhatsApp CTAs).
           </p>
           <p>
-            Where an advertiser publicly places a Pakistani WhatsApp or mobile phone number inside their
-            public ad copy, AdLens PK may extract and display that number as part of market funnel
-            intelligence. If you are a business owner or sole proprietor and want a specific ad record or
-            phone number removed or corrected, email us and we will remove it promptly.
+            Where an advertiser publicly places a Pakistani WhatsApp or phone number inside their
+            public ad copy, AdLens PK stores the full value only in its private database for funnel
+            detection and <strong>automatically masks the middle digits for all public visitors</strong>{' '}
+            (for example, <code>+92 300 ****901</code>) across the Ad Detail Drawer, Brand Detail
+            Drawer, public API responses, and any exports. If you are a business owner or sole
+            proprietor and want a specific ad record or masked phone reference removed completely, email
+            us and we will remove it promptly.
           </p>
         </section>
 
@@ -178,8 +181,8 @@ export function TermsOfServicePage({ onBack }: { onBack: () => void }) {
               rate-limited AI playbook generation endpoints).
             </li>
             <li>
-              Use extracted advertiser contact details (such as public WhatsApp numbers) for unsolicited
-              spam, harassment, or unlawful outreach.
+              Attempt to unmask, reverse, or use extracted advertiser contact details (such as masked
+              public WhatsApp numbers) for unsolicited spam, harassment, or unlawful outreach.
             </li>
             <li>
               Submit personal data, regulated information, or confidential third-party secrets into the

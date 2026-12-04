@@ -8,6 +8,9 @@ import {
   ALLOWED_LANGUAGES,
   ALLOWED_MEDIA_TYPES,
   isNumericMetaId,
+  maskPhoneInUrl,
+  maskPhoneNumber,
+  maskPhoneNumbersInText,
   sanitizeHttpUrl,
   sanitizeSearchQuery,
   sendServerError,
@@ -66,7 +69,7 @@ function buildSignals(ad: DbAd): string[] {
 }
 
 function formatAdDto(ad: DbAd) {
-  const safeLink = sanitizeHttpUrl(ad.link_url, false)
+  const safeLink = maskPhoneInUrl(sanitizeHttpUrl(ad.link_url, false))
   const safeThumb = sanitizeHttpUrl(ad.media_thumb_url, true)
   let domain = ''
   if (safeLink) {
@@ -92,13 +95,13 @@ function formatAdDto(ad: DbAd) {
     variants: ad.collation_count || 1,
     format: mapFormat(ad.media_type),
     media_thumb_url: safeThumb,
-    copy: ad.ad_copy,
-    headline: ad.headline,
+    copy: maskPhoneNumbersInText(ad.ad_copy),
+    headline: ad.headline ? maskPhoneNumbersInText(ad.headline) : null,
     price: formatPkr(ad.price_pkr),
     price_pkr: ad.price_pkr,
     signals: buildSignals(ad),
     cta: ad.primary_cta || 'Learn More',
-    whatsapp_number: ad.whatsapp_number,
+    whatsapp_number: maskPhoneNumber(ad.whatsapp_number),
     link_url: safeLink,
     domain,
     language: ad.language,
