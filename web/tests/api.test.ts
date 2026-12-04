@@ -19,7 +19,7 @@ import patternsHandler from '../api/patterns.js'
 import brandsHandler from '../api/brands.js'
 import labHandler from '../api/lab.js'
 import pipelineHandler from '../api/pipeline.js'
-import { resetPerIpBucketsForTests } from '../api/_lib/rateLimit.js'
+import { consumeGlobalGeminiBudget, resetPerIpBucketsForTests } from '../api/_lib/rateLimit.js'
 import { maskPhoneInUrl, maskPhoneNumber, maskPhoneNumbersInText } from '../api/_lib/validation.js'
 
 interface MockCall {
@@ -126,6 +126,7 @@ function withMockEnvAndFetch(
       'SUPABASE_SERVICE_ROLE_KEY',
       'GEMINI_API_KEY',
       'GEMINI_DAILY_BUDGET',
+      'BUDGET_ENFORCED',
     ]
     for (const k of keys) prevEnv[k] = process.env[k]
 
@@ -135,6 +136,7 @@ function withMockEnvAndFetch(
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'svc_test_key'
     process.env.GEMINI_API_KEY = ''
     delete process.env.GEMINI_DAILY_BUDGET
+    delete process.env.BUDGET_ENFORCED
 
     for (const [k, v] of Object.entries(envOverrides)) {
       if (v === undefined) delete process.env[k]
@@ -663,5 +665,106 @@ test('View 4 (Brands + Drawer): masks inline phone numbers in Brand Detail Drawe
     assert.ok(!serialized.includes('7654321'))
     assert.ok(serialized.includes('+92 300 ****901'))
     assert.ok(serialized.includes('+92 321 ****321'))
+  },
+))
+
+// ---------------------------------------------------------------------------
+// 9. BUDGET_ENFORCED Fail-Open (Deploy-Before-SQL) vs Fail-Closed (Post-005)
+// ---------------------------------------------------------------------------
+test('View 5 (Lab Brief): fails open when BUDGET_ENFORCED is unset (deploy-before-SQL mode)', withMockEnvAndFetch(
+  { BUDGET_ENFORCED: undefined, SUPABASE_SERVICE_ROLE_KEY: undefined },
+  (call) => {
+    if (call.url.includes('/rest/v1/rpc/consume_daily_budget')) {
+      return jsonResponse({ message: 'Could not find the function public.consume_daily_budget' }, 404)
+    }
+    return jsonResponse([])
+  },
+  async () => {
+    // 1. Missing SUPABASE_SERVICE_ROLE_KEY -> fails open cleanly
+    const noKeyRes = await consumeGlobalGeminiBudget('lab_brief')
+    assert.equal(noKeyRes.allowed, true)
+    assert.equal(noKeyRes.enforced, false)
+    assert.equal(noKeyRes.unavailable, true)
+
+    // 2. Service role present, but 005 SQL not yet applied (RPC 404) -> fails open cleanly
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'svc_test_key'
+    const rpc404Res = await consumeGlobalGeminiBudget('lab_brief')
+    assert.equal(rpc404Res.allowed, true)
+    assert.equal(rpc404Res.enforced, false)
+    assert.equal(rpc404Res.unavailable, true)
+  },
+))
+
+test('View 5 (Lab Brief): denies live Gemini calls with 503 under BUDGET_ENFORCED=1 while still serving cached briefs', withMockEnvAndFetch(
+  {
+    BUDGET_ENFORCED: '1',
+    GEMINI_API_KEY: 'fake_key_never_called',
+    SUPABASE_SERVICE_ROLE_KEY: undefined,
+  },
+  (call) => {
+    if (call.url.includes('/rest/v1/ads')) return jsonResponse([SAMPLE_AD])
+    if (call.url.includes('/rest/v1/ai_briefs')) {
+      return jsonResponse([{
+        generated_at: new Date().toISOString(),
+        ads_evaluated: 76,
+        brief_json: {
+          title: 'Fashion · Cached Brief',
+          whitespace_headline: 'Lead with proof',
+          whitespace_body: 'Proof beats generic discounts.',
+          angle_headline: 'Trust-first',
+          angle_body: 'Pair COD with video.',
+          suggested_hooks: ['Hook 1'],
+          offer_structure: 'Rs. 2,499 + COD',
+        },
+      }])
+    }
+    if (call.url.includes('/rest/v1/rpc/consume_daily_budget')) {
+      return jsonResponse({ message: 'upstream database error' }, 500)
+    }
+    throw new Error(`Unexpected external fetch (Gemini must NOT be called!): ${call.url}`)
+  },
+  async () => {
+    // 1. Missing SUPABASE_SERVICE_ROLE_KEY -> live Gemini call DENIED with 503
+    const noKeyOut = makeRes()
+    await labHandler(
+      makeReq({
+        method: 'POST',
+        query: { action: 'brief' },
+        body: { industry: 'fashion', focus_note: 'custom lawn suit' },
+      }),
+      noKeyOut.res,
+    )
+    assert.equal(noKeyOut.statusCode, 503)
+    assert.equal(noKeyOut.body.budget_unavailable, true)
+    const msg1 = String(noKeyOut.body.error || '')
+    assert.match(msg1, /Cached industry playbooks remain available/)
+    assert.ok(!msg1.includes('SUPABASE_SERVICE_ROLE_KEY') && !msg1.includes('BUDGET_ENFORCED'))
+
+    // 2. Service role present, budget RPC errors (500) -> live Gemini call DENIED with 503
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'svc_test_key'
+    const rpcErrOut = makeRes()
+    await labHandler(
+      makeReq({
+        method: 'POST',
+        query: { action: 'brief' },
+        body: { industry: 'fashion', focus_note: 'another custom note' },
+      }),
+      rpcErrOut.res,
+    )
+    assert.equal(rpcErrOut.statusCode, 503)
+    assert.equal(rpcErrOut.body.budget_unavailable, true)
+
+    // 3. Cached industry brief (no focus_note) STILL returns 200 even while budget RPC is down
+    const cachedOut = makeRes()
+    await labHandler(
+      makeReq({
+        method: 'POST',
+        query: { action: 'brief' },
+        body: { industry: 'fashion' },
+      }),
+      cachedOut.res,
+    )
+    assert.equal(cachedOut.statusCode, 200)
+    assert.equal(cachedOut.body.cached, true)
   },
 ))

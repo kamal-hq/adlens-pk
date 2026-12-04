@@ -7,7 +7,10 @@
  * - Global daily Gemini budget (default 40 calls / UTC day) is enforced atomically
  *   in Supabase PostgreSQL via RPC `consume_daily_budget` (service_role only).
  * - If proposal 005 has not been applied to Supabase yet (RPC missing / 404),
- *   budget check degrades gracefully so deploy-code-first rollout never breaks /api/lab.
+ *   budget check fails open when BUDGET_ENFORCED is unset so deploy-code-first rollout
+ *   works smoothly. Once 005 is applied, set BUDGET_ENFORCED=1 in Vercel to fail CLOSED
+ *   (denying live Gemini calls with HTTP 503 if SUPABASE_SERVICE_ROLE_KEY is missing or
+ *   the budget RPC errors, while cached industry briefs remain served).
  */
 
 import type { VercelRequest } from '@vercel/node'
@@ -74,9 +77,15 @@ export function getConfiguredDailyBudget(): number {
   return DEFAULT_GEMINI_DAILY_BUDGET
 }
 
+export function isBudgetEnforced(): boolean {
+  const raw = (process.env.BUDGET_ENFORCED || '').trim().toLowerCase()
+  return raw === '1' || raw === 'true'
+}
+
 export interface GlobalBudgetResult {
   allowed: boolean
   enforced: boolean
+  unavailable: boolean
   calls_used: number
   daily_limit: number
   resets_at: string | null
@@ -84,15 +93,23 @@ export interface GlobalBudgetResult {
 
 /**
  * Atomically consume 1 unit of today's global Gemini budget in Supabase.
- * Fails open gracefully ONLY when the optional 005 SQL RPC is not yet installed
- * or SUPABASE_SERVICE_ROLE_KEY is absent, so code deploys safely before SQL migration.
+ * - Before proposal 005 is applied (`BUDGET_ENFORCED` unset): fails open if the RPC
+ *   or `SUPABASE_SERVICE_ROLE_KEY` is unavailable so deploy-before-SQL works.
+ * - After proposal 005 is applied (`BUDGET_ENFORCED=1`): fails CLOSED (`allowed: false`,
+ *   `unavailable: true`) so live Gemini calls are denied instead of running unmetered.
  */
 export async function consumeGlobalGeminiBudget(
   endpoint = 'lab_brief',
 ): Promise<GlobalBudgetResult> {
   const limit = getConfiguredDailyBudget()
+  const enforced = isBudgetEnforced()
+
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    return { allowed: true, enforced: false, calls_used: 0, daily_limit: limit, resets_at: null }
+    if (enforced) {
+      console.error('[api/lab] BUDGET_ENFORCED=1 but service role credentials are missing — denying live Gemini call.')
+      return { allowed: false, enforced: true, unavailable: true, calls_used: 0, daily_limit: limit, resets_at: null }
+    }
+    return { allowed: true, enforced: false, unavailable: true, calls_used: 0, daily_limit: limit, resets_at: null }
   }
 
   try {
@@ -106,18 +123,27 @@ export async function consumeGlobalGeminiBudget(
 
     const row = Array.isArray(data) ? data[0] : null
     if (!row) {
-      return { allowed: true, enforced: false, calls_used: 0, daily_limit: limit, resets_at: null }
+      if (enforced) {
+        console.error('[api/lab] BUDGET_ENFORCED=1 and budget RPC returned empty — denying live Gemini call.')
+        return { allowed: false, enforced: true, unavailable: true, calls_used: 0, daily_limit: limit, resets_at: null }
+      }
+      return { allowed: true, enforced: false, unavailable: true, calls_used: 0, daily_limit: limit, resets_at: null }
     }
     return {
       allowed: Boolean(row.allowed),
       enforced: true,
+      unavailable: false,
       calls_used: Number(row.calls_used ?? 0),
       daily_limit: Number(row.daily_limit ?? limit),
       resets_at: row.resets_at ?? null,
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : ''
+    if (enforced) {
+      console.error('[api/lab] BUDGET_ENFORCED=1 and budget RPC failed — denying live Gemini call:', msg.slice(0, 140))
+      return { allowed: false, enforced: true, unavailable: true, calls_used: 0, daily_limit: limit, resets_at: null }
+    }
     console.warn('[api/lab] DB daily budget RPC unavailable (apply proposals/005_gemini_daily_budget.sql):', msg.slice(0, 140))
-    return { allowed: true, enforced: false, calls_used: 0, daily_limit: limit, resets_at: null }
+    return { allowed: true, enforced: false, unavailable: true, calls_used: 0, daily_limit: limit, resets_at: null }
   }
 }

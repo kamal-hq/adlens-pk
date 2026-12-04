@@ -39,7 +39,7 @@ Live read-only verification against your Supabase project (`505` ads, `372` bran
 | **Analytics / Non-Essential Cookies** | **No** | Zero analytics SDKs, zero cookies, zero `localStorage`/`sessionStorage`; fonts now self-hosted | Phase 5.3 | **Skipped** (`analytics/cookies not present`) |
 | **Google OAuth Consent Screen** | **No** | Gemini uses a server-side API key, not OAuth | Phase 5.5 | **Skipped** (`Google OAuth not present`) |
 | **Privacy Policy, Terms & License Check** | Yes | `web/src/components/LegalPages.tsx`, `LICENSE` | Phase 5 | **Ran** |
-| **Build, Tests & Smoke Verification** | Yes | `pytest pipeline/tests/` (7/7), `npm --prefix web test` (13/13), `vite build` | Phase 6 | **Ran** |
+| **Build, Tests & Smoke Verification** | Yes | `pytest pipeline/tests/` (7/7), `npm --prefix web test` (18/18), `vite build` | Phase 6 | **Ran** |
 
 ---
 
@@ -75,7 +75,7 @@ Before `0b8fab3`, `web/api/_lib/supabase.ts` silently fell back to `SUPABASE_SER
 | **SEC-05** | Medium | `supabase/migrations/003_grants.sql:15-24`, `web/api/pipeline.ts:43` | `anon` could `SELECT error_summary` on `scrape_runs` (internal error strings). | **Fixed** (API selects 11 safe cols) + **Needs approval** (`proposals/004` column grant) | `npm --prefix web test` confirms `/api/pipeline` never requests `error_summary`; apply `004` after deploy. |
 | **SEC-06** | Low | `web/api/_lib/supabase.ts:16-19` | Read routes silently fell back to `SUPABASE_SERVICE_ROLE_KEY` if `NEXT_PUBLIC_SUPABASE_ANON_KEY` was unset. | **Fixed** | `npm --prefix web test` confirms missing anon key returns clean 500 and never uses `service_role`. |
 | **SEC-07** | **High** | `web/api/{ads,brands,pulse,patterns}.ts`, `web/api/_lib/validation.ts` | PostgREST filter injection & unvalidated query params (`q`, `industry`, `id`, `page_id`, negative `price_pkr` stripped `-` sign). | **Fixed** | `npm --prefix web test` verifies injection strings, invalid IDs, and negative prices are sanitized/rejected (`400`). |
-| **SEC-08** | **High** | `web/api/lab.ts`, `web/api/_lib/rateLimit.ts`, `proposals/005_gemini_daily_budget.sql` | Unthrottled paid Gemini endpoint + prompt injection surface (`force_refresh` bypassed 6h cache; raw `focus_note` in prompt; no global budget). | **Fixed** (app: 30m cache cooldown, `<user_focus>` delimiting, per-IP `5/15m` limit, DB budget hook `40/day`) + **Needs approval** (`proposals/005` SQL + Vercel Firewall rule) | `npm --prefix web test` verifies 429 on DB budget exhausted & 6th per-IP burst request (0 Gemini calls). |
+| **SEC-08** | **High** | `web/api/lab.ts`, `web/api/_lib/rateLimit.ts`, `proposals/005_gemini_daily_budget.sql` | Unthrottled paid Gemini endpoint + prompt injection surface (`force_refresh` bypassed 6h cache; raw `focus_note` in prompt; no global budget). | **Fixed** (app: 30m cache cooldown, `<user_focus>` delimiting, per-IP `5/15m` limit, DB budget hook `40/day` + `BUDGET_ENFORCED=1` fail-closed flag) + **Needs approval** (`proposals/005` SQL + Vercel Firewall rule) | `npm --prefix web test` verifies 429 on DB budget exhausted, 503 fail-closed under `BUDGET_ENFORCED=1`, & 6th per-IP burst request (0 Gemini calls). |
 | **SEC-09** | Medium | `web/api/*.ts` `catch` blocks | Raw `err.message` (including Supabase PostgREST hints/status) returned to clients on HTTP 500. | **Fixed** | `sendServerError()` logs server-side and returns generic error JSON (verified by test). |
 | **SEC-10** | Medium | `web/vercel.json`, `web/src/main.tsx`, `web/src/index.css` | Missing HTTP security headers + third-party Google Fonts requests leaking visitor IP. | **Fixed** (5 enforcing headers + `CSP-Report-Only` + self-hosted `@fontsource` fonts) / **Needs approval** (promote CSP to enforcing) | `curl -I https://<domain>/` + DevTools Network shows 0 requests to `fonts.googleapis.com`. |
 | **SEC-11** | Medium | `web/src/App.tsx:232,660`, `web/api/ads.ts:68-105` | External `media_thumb_url` lacked `https:` check & `referrerPolicy="no-referrer"`; `link_url` lacked scheme check; external `<a>` lacked `noopener`. | **Fixed** | `npm --prefix web test` verifies `javascript:` URLs stripped to `null`. |
@@ -95,6 +95,7 @@ Follow the exact order in [`proposals/README.md`](./proposals/README.md):
 3. **Run SQL second:** In Supabase SQL Editor:
    - Run `proposals/004_harden_rpc_and_rls.sql`.
    - Run `proposals/005_gemini_daily_budget.sql` *(activates the global **40 calls/day** Gemini cap, resetting at **00:00 UTC (05:00 Pakistan time)**)*.
+   - In **Vercel -> Settings -> Environment Variables (Production)**, set **`BUDGET_ENFORCED=1`** and redeploy so missing `SUPABASE_SERVICE_ROLE_KEY` or RPC failures deny live Gemini calls (`HTTP 503`) instead of failing open (cached briefs stay available).
    - *(Inspect before optional cleanup)* Run the read-only `SELECT COUNT(*)` + `LIMIT 5` preview query in [`proposals/README.md`](./proposals/README.md) before `DELETE FROM public.ai_briefs WHERE focus_note IS NOT NULL;`
 4. **Post-verify:** Run `proposals/004_postverify_check.sql`, check all 6 live views per [`MANUAL_TEST_CHECKLIST.md`](./MANUAL_TEST_CHECKLIST.md), and run 1 manual **GitHub Actions** workflow.
 5. **Rollback ready:** Keep `proposals/004_harden_rpc_and_rls_rollback.sql` and `proposals/005_gemini_daily_budget_rollback.sql` handy if needed.
@@ -122,6 +123,7 @@ Confirm in **Vercel -> Settings -> Environment Variables**:
 - `SUPABASE_SERVICE_ROLE_KEY` *(server-only — shared brief cache + daily Gemini budget RPC)*
 - `GEMINI_API_KEY` *(server-only)*
 - `GEMINI_DAILY_BUDGET` *(optional, defaults to `40` calls/day, resets at `00:00 UTC` / `05:00 Pakistan time`)*
+- `BUDGET_ENFORCED` *(keep unset/`0` on initial deploy before `005`; set to `1` in Vercel after running `proposals/005_gemini_daily_budget.sql` so missing `SUPABASE_SERVICE_ROLE_KEY` or RPC errors deny live Gemini calls cleanly)*
 
 ---
 

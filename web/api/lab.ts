@@ -187,6 +187,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // 2. DB-backed global daily Gemini budget (default 40 calls / UTC day in Supabase)
         const budget = await consumeGlobalGeminiBudget('lab_brief')
         if (!budget.allowed) {
+          if (budget.unavailable) {
+            return res.status(503).json({
+              error:
+                'Live AI playbook generation is temporarily unavailable because the daily quota safeguard could not be verified. Cached industry playbooks remain available; please try again shortly.',
+              budget_unavailable: true,
+            })
+          }
           return res.status(429).json({
             error: `Today's shared AI playbook budget (${budget.calls_used}/${budget.daily_limit}) has been reached. Cached industry playbooks remain available; fresh generation resets at 00:00 UTC (05:00 Pakistan time).`,
             budget_exceeded: true,

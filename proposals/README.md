@@ -24,12 +24,13 @@ Paste and run `proposals/004_preflight_check.sql` in **Supabase SQL Editor**. Sa
 ### Step 1 — Deploy Code FIRST
 Merge `security-compliance-audit` -> `main` and wait for **Vercel** production deploy to show **Ready**.
 - Verify `web/api/pipeline.ts` no longer queries `error_summary`.
-- Verify `web/api/lab.ts` works cleanly even before `005_gemini_daily_budget.sql` is applied (it degrades gracefully to per-IP limiter until `consume_daily_budget` exists).
+- Leave `BUDGET_ENFORCED` unset (`0`) during this initial deploy: `web/api/lab.ts` fails open to the per-IP limiter until `005_gemini_daily_budget.sql` is applied, so deploy-before-SQL works cleanly.
 
-### Step 2 — Apply SQL SECOND (in Supabase SQL Editor)
+### Step 2 — Apply SQL SECOND (in Supabase SQL Editor), Then Enable `BUDGET_ENFORCED=1`
 1. Paste and run `proposals/004_harden_rpc_and_rls.sql`.
 2. Paste and run `proposals/005_gemini_daily_budget.sql` *(enables global DB-backed daily Gemini budget of **40 calls/day**, resetting at **00:00 UTC (05:00 Pakistan time)**)*.
-3. **Read-only inspection before optional cleanup:** Count `public.ai_briefs` rows that have a custom `focus_note` and inspect up to 5 of them before deleting:
+3. **Enable fail-closed budget enforcement in Vercel:** Open **Vercel -> Settings -> Environment Variables (Production)**, set **`BUDGET_ENFORCED=1`**, and redeploy Production. Once `BUDGET_ENFORCED=1` is active, any missing `SUPABASE_SERVICE_ROLE_KEY` or `consume_daily_budget` RPC failure immediately **denies** live Gemini calls (HTTP `503`) instead of running unmetered, while cached industry playbooks in `ai_briefs` continue to be served normally.
+4. **Read-only inspection before optional cleanup:** Count `public.ai_briefs` rows that have a custom `focus_note` and inspect up to 5 of them before deleting:
    ```sql
    SELECT COUNT(*) AS rows_with_focus_note
    FROM public.ai_briefs
@@ -41,7 +42,7 @@ Merge `security-compliance-audit` -> `main` and wait for **Vercel** production d
    ORDER BY generated_at DESC
    LIMIT 5;
    ```
-4. *(Optional cleanup — run only after inspecting above)* Remove any previously stored custom `focus_note` rows:
+5. *(Optional cleanup — run only after inspecting above)* Remove any previously stored custom `focus_note` rows:
    ```sql
    DELETE FROM public.ai_briefs WHERE focus_note IS NOT NULL;
    ```
@@ -63,4 +64,5 @@ Merge `security-compliance-audit` -> `main` and wait for **Vercel** production d
 4. Trigger **GitHub Actions -> AdLens PK Scheduled Ad Ingestion -> Run workflow** (uses `SUPABASE_SERVICE_ROLE_KEY`) and confirm `refresh_brand_rollups()` succeeds.
 
 ### Step 4 — Rollback Ready (If Anything Breaks)
-Paste and run `proposals/004_harden_rpc_and_rls_rollback.sql` (and `proposals/005_gemini_daily_budget_rollback.sql` if needed) in Supabase SQL Editor — restores exact prior state immediately.
+1. If rolling back `005_gemini_daily_budget.sql`, first unset `BUDGET_ENFORCED` (or set `BUDGET_ENFORCED=0`) in Vercel so live `/api/lab` requests don't fail closed with HTTP `503`.
+2. Paste and run `proposals/004_harden_rpc_and_rls_rollback.sql` (and `proposals/005_gemini_daily_budget_rollback.sql` if needed) in Supabase SQL Editor — restores exact prior state immediately.

@@ -2,14 +2,14 @@
 
 > **Branch:** `security-compliance-audit`  
 > **Rule:** Every check below takes **under 2 minutes** and verifies live behavior without spending Gemini quota or mutating production data (except the optional marked Playbook check).  
-> **Automated counterpart:** Run `npm --prefix web test` (16 offline mocked API/security tests — 0 Gemini calls, 0 real DB writes) and `pytest pipeline/tests/` (7 offline pipeline tests).
+> **Automated counterpart:** Run `npm --prefix web test` (18 offline mocked API/security tests — 0 Gemini calls, 0 real DB writes) and `pytest pipeline/tests/` (7 offline pipeline tests).
 
 ---
 
 ## Pre-Deploy Automated Gate (< 15 seconds locally)
 
 - [ ] **Pipeline unit tests:** `.\.venv\Scripts\python.exe -m pytest pipeline/tests/ -p no:cacheprovider -v` -> `7 passed`.
-- [ ] **Web mocked API & security tests:** `npm --prefix web test` -> `16 passed` (covers all 6 views, anon-key least privilege, missing env clean 500, PostgREST injection defense, phone/WhatsApp masking across APIs & drawer, 30-min cooldown, non-persisted brief UI, DB daily budget 429, per-IP 429, `error_summary` exclusion, URL sanitization).
+- [ ] **Web mocked API & security tests:** `npm --prefix web test` -> `18 passed` (covers all 6 views, anon-key least privilege, missing env clean 500, PostgREST injection defense, phone/WhatsApp masking across APIs & drawer, 30-min cooldown, non-persisted brief UI, DB daily budget 429 + `BUDGET_ENFORCED=1` fail-closed 503, per-IP 429, `error_summary` exclusion, URL sanitization).
 - [ ] **Web production build:** `npm --prefix web run build` -> 0 TypeScript errors, self-hosted `dm-sans-*.woff2` and `jetbrains-mono-*.woff2` emitted in `web/dist/assets/`.
 
 ---
@@ -72,8 +72,9 @@
   - `permissions-policy: camera=(), microphone=(), geolocation=(), interest-cohort=()`
   - `strict-transport-security: max-age=63072000; includeSubDomains; preload`
   - `content-security-policy-report-only: default-src 'self'; ...`
-- [ ] **Deploy code FIRST, then run SQL SECOND** per [`proposals/README.md`](./proposals/README.md):
+- [ ] **Deploy code FIRST, then run SQL SECOND, then set `BUDGET_ENFORCED=1`** per [`proposals/README.md`](./proposals/README.md):
   1. Run `proposals/004_preflight_check.sql` (read-only snapshot)
   2. Apply `proposals/004_harden_rpc_and_rls.sql` + `proposals/005_gemini_daily_budget.sql`
-  3. Run `proposals/004_postverify_check.sql` + re-check all 6 live views above
-  4. Trigger 1 manual GitHub Actions crawl -> verify green!
+  3. Set `BUDGET_ENFORCED=1` in Vercel Production env vars and redeploy so budget RPC errors/missing key fail closed (cached briefs still serve)
+  4. Run `proposals/004_postverify_check.sql` + re-check all 6 live views above
+  5. Trigger 1 manual GitHub Actions crawl -> verify green!
