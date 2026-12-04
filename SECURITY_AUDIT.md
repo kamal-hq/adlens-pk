@@ -81,7 +81,7 @@ Before `0b8fab3`, `web/api/_lib/supabase.ts` silently fell back to `SUPABASE_SER
 | **SEC-11** | Medium | `web/src/App.tsx:232,660`, `web/api/ads.ts:68-105` | External `media_thumb_url` lacked `https:` check & `referrerPolicy="no-referrer"`; `link_url` lacked scheme check; external `<a>` lacked `noopener`. | **Fixed** | `npm --prefix web test` verifies `javascript:` URLs stripped to `null`. |
 | **SEC-12** | Low | `web/package.json:23` (`@vercel/node` devDependency) | `pnpm audit`: **0 production vulnerabilities**; 24 advisories exclusively inside dev-only `@vercel/node` (type-only at build time, not bundled). | **Deliberately not changed** | `pnpm --dir web audit --prod` -> 0 vulnerabilities. |
 | **SEC-13** | Medium | `.github/workflows/ingest.yml`, `pipeline/scraper/graphql_client.py`, `pipeline/storage/supabase_repo.py` | Missing `permissions: contents: read`, unpinned pip deps, unbounded GraphQL response read, temp cookie perms, unvalidated `in.(...)` IDs. | **Fixed** | `pytest pipeline/tests/` -> 7/7 passed. |
-| **SEC-14** | **High** (Legal / ToS) | `pipeline/scraper/graphql_client.py`, `pipeline/enrich/extractor.py` | Automated scraping of `facebook.com/ads/library/` conflicts with Meta's Automated Data Collection Terms; public WhatsApp numbers may identify sole proprietors. | **Mitigated** (honest scraping disclosure, "not affiliated with Meta" banner, `muhammad.kamal.hq@gmail.com` takedown channel in `/privacy` & `/terms`) + **Manual action** | Review Section 6 below + visit `/privacy` & `/terms`. |
+| **SEC-14** | **High** (Legal / ToS) | `pipeline/scraper/graphql_client.py`, `pipeline/enrich/extractor.py`, `web/api/_lib/validation.ts` | Automated scraping of `facebook.com/ads/library/` conflicts with Meta's Automated Data Collection Terms; public WhatsApp numbers may identify sole proprietors. | **Mitigated** (honest scraping disclosure, "not affiliated with Meta" banner, `muhammad.kamal.hq@gmail.com` takedown channel, **public phone masking** in APIs/drawer/Privacy Policy) | Owner acknowledged ToS risk; run `npm --prefix web test`. |
 | **SEC-15** | Low | `.gitignore` | `.env.*` patterns (e.g., `.env.production`) and `.test-dist/` not ignored. | **Fixed** | Inspect `.gitignore`. |
 
 ---
@@ -94,8 +94,8 @@ Follow the exact order in [`proposals/README.md`](./proposals/README.md):
 2. **Deploy code first:** Merge `security-compliance-audit` -> `main`, push, and wait until Vercel deployment is **Ready**.
 3. **Run SQL second:** In Supabase SQL Editor:
    - Run `proposals/004_harden_rpc_and_rls.sql`.
-   - Run `proposals/005_gemini_daily_budget.sql` *(activates the global **40 calls/day UTC** Gemini cap)*.
-   - *(Optional)* `DELETE FROM public.ai_briefs WHERE focus_note IS NOT NULL;`
+   - Run `proposals/005_gemini_daily_budget.sql` *(activates the global **40 calls/day** Gemini cap, resetting at **00:00 UTC (05:00 Pakistan time)**)*.
+   - *(Inspect before optional cleanup)* Run the read-only `SELECT COUNT(*)` + `LIMIT 5` preview query in [`proposals/README.md`](./proposals/README.md) before `DELETE FROM public.ai_briefs WHERE focus_note IS NOT NULL;`
 4. **Post-verify:** Run `proposals/004_postverify_check.sql`, check all 6 live views per [`MANUAL_TEST_CHECKLIST.md`](./MANUAL_TEST_CHECKLIST.md), and run 1 manual **GitHub Actions** workflow.
 5. **Rollback ready:** Keep `proposals/004_harden_rpc_and_rls_rollback.sql` and `proposals/005_gemini_daily_budget_rollback.sql` handy if needed.
 
@@ -121,7 +121,7 @@ Confirm in **Vercel -> Settings -> Environment Variables**:
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY` *(required — read routes no longer fall back to `service_role`!)*
 - `SUPABASE_SERVICE_ROLE_KEY` *(server-only — shared brief cache + daily Gemini budget RPC)*
 - `GEMINI_API_KEY` *(server-only)*
-- `GEMINI_DAILY_BUDGET` *(optional, defaults to `40` calls/day UTC)*
+- `GEMINI_DAILY_BUDGET` *(optional, defaults to `40` calls/day, resets at `00:00 UTC` / `05:00 Pakistan time`)*
 
 ---
 
@@ -131,14 +131,14 @@ Confirm in **Vercel -> Settings -> Environment Variables**:
   **No.** Meta's official Graph API `ads_archive` endpoint restricts **commercial (non-political) ads** strictly to ads delivered to the **EU or UK** (required under the EU Digital Services Act). For **Pakistan (`ad_reached_countries=["PK"]`)**, the official API only returns ads classified under **Social Issues, Elections, or Politics** (even when `ad_type=ALL` is passed) and requires identity verification + a Meta Developer App token. Active commercial/e-commerce Pakistani ads are visible on the public web page (`facebook.com/ads/library/`), not via the API.
 - **Plain-English ToS & Legal Risk of Scraping Meta Pages:**
   - **Terms of Service conflict:** Meta's Terms of Service and Automated Data Collection Terms prohibit automated scraping of `facebook.com` without prior written permission. Running scheduled headless Playwright scrapes violates Meta's ToS, which carries practical risks: IP/CI runner blocking, CAPTCHA/login walls breaking ingestion, account bans if an authenticated cookie (`META_STORAGE_STATE_B64`) is ever used, and (at scale or if monetized) potential cease-and-desist notices from Meta.
-  - **Public business phone numbers (`ads.whatsapp_number`):** Even though extracted from public ad copy, Pakistani mobile numbers on SME ads can belong to individual sole proprietors. Keeping a responsive removal channel (`muhammad.kamal.hq@gmail.com`) and honoring takedowns quickly mitigates privacy complaints; optionally masking middle digits (`+92 300 ****901`) further lowers risk.
+  - **Public business phone numbers (`ads.whatsapp_number` & inline numbers):** Full extracted numbers are retained **only** in the private Supabase database for funnel detection. Public visitors receive masked middle digits (e.g., `+92 300 ****901`) across `/api/ads`, `/api/brands`, `/api/lab` AI prompts, and the Ad Detail Drawer (documented in `/privacy`), alongside the responsive `muhammad.kamal.hq@gmail.com` removal channel.
   - **Practical posture for a side/portfolio project:** Never attach a personal Facebook login session cookie, keep crawl volume polite (current 8h cron, small queries), clearly state non-affiliation with Meta (done on `/privacy` & `/terms`), and do not monetize/resell scraped Meta media or personal phone lists without independent legal counsel. *(This summary is engineering risk guidance, not legal advice.)*
 
 ---
 
 ## 7. Items Deliberately NOT Changed & CSP Pre-Enforcement Checklist
 
-1. **Enforcing `Content-Security-Policy` (Shipped as `Content-Security-Policy-Report-Only` first):**
+1. **Enforcing `Content-Security-Policy` (Stays `Content-Security-Policy-Report-Only` for 7 days):**
    - **Shipped now in `web/vercel.json`:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://*.fbcdn.net; connect-src 'self' https://*.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`
    - **What to test before flipping `Content-Security-Policy-Report-Only` -> `Content-Security-Policy`:**
      1. Open DevTools Console on every view (`/`, `/explorer` + Ad Detail Drawer, `/patterns` + Price Checker, `/brands` + Brand Detail Drawer, `/lab` Grader & Playbook, `/pipeline`, `/privacy`, `/terms`) and confirm **0 CSP violation messages**.
@@ -146,8 +146,7 @@ Confirm in **Vercel -> Settings -> Environment Variables**:
      3. Confirm Meta ad thumbnails load cleanly (`https://*.fbcdn.net`); check if Meta uses any other thumbnail host (e.g., `*.cdninstagram.com`) on video/Instagram creatives — add that host to `img-src` BEFORE enforcing!
      4. Confirm dynamic inline `style={{ ... }}` bars & radial score ring render cleanly under `style-src 'self' 'unsafe-inline'`.
 2. **Live Supabase SQL (`proposals/004` & `proposals/005`):** Not applied automatically; follow deploy-code-first order.
-3. **Public display of `ads.whatsapp_number`:** Preserved to avoid changing existing UX; masking middle digits is listed as an optional decision for you.
-4. **Dev-only `@vercel/node` transitive advisories:** Zero prod impact; skipped breaking major overrides.
+3. **Dev-only `@vercel/node` transitive advisories:** Zero prod impact; skipped breaking major overrides.
 
 ---
 
@@ -164,14 +163,14 @@ Confirm in **Vercel -> Settings -> Environment Variables**:
 8. `c8375b1` — `fix(api): add DB-backed daily Gemini budget, per-IP rate limit, and negative price check`
 9. `6b6a127` — `feat(web): self-host fonts, add CSP-Report-Only header, and add web test script`
 10. `173de07` — `docs(legal): clarify Meta non-affiliation and honest Ad Library web-scraping source`
-11. *(Final commit)* — `test(web): add 13 offline mocked API tests, MANUAL_TEST_CHECKLIST, and update SECURITY_AUDIT`
+11. `84c75d6` — `test(web): add 13 offline mocked API tests, MANUAL_TEST_CHECKLIST, and update SECURITY_AUDIT`
+12. *(Final commits)* — Public phone/WhatsApp masking (`+92 300 ****901`) across APIs/drawer/Privacy Policy, `05:00 Pakistan time` reset message, `ai_briefs` focus_note read-only inspect SQL, and expanded offline test suite.
 
 ### License Check
 MIT License (`LICENSE`, Copyright © 2026 Muhammad Kamal). All direct production deps — including newly added `@fontsource/dm-sans` (OFL-1.1 / MIT) and `@fontsource/jetbrains-mono` (OFL-1.1 / MIT) — are permissive and compatible with MIT.
 
 ### 30-Day Follow-Up
-- [ ] Day 1: Merge & deploy code FIRST -> run `004_preflight_check.sql` -> apply `004` & `005` -> run `004_postverify_check.sql` -> add Vercel Firewall rule on `POST /api/lab`.
+- [ ] Day 1: Confirm Vercel env vars -> wait for green Vercel deploy -> inspect `ai_briefs` rows -> apply `004` & `005` -> run `004_postverify_check.sql` -> add Vercel Firewall rule on `POST /api/lab`.
 - [ ] Day 3: Complete `MANUAL_TEST_CHECKLIST.md` on live Vercel URL; verify 0 `CSP-Report-Only` console violations (check for `*.cdninstagram.com` thumbnails).
 - [ ] Day 7: Promote `Content-Security-Policy-Report-Only` -> `Content-Security-Policy` once clean.
-- [ ] Day 14: Decide whether to mask middle digits of `ads.whatsapp_number` for unauthenticated visitors.
 - [ ] Day 30: Review `api_daily_usage` counts, Supabase DB storage (<500 MB), and `pnpm --dir web audit --prod`.

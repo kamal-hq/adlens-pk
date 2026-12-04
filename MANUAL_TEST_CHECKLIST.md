@@ -2,14 +2,14 @@
 
 > **Branch:** `security-compliance-audit`  
 > **Rule:** Every check below takes **under 2 minutes** and verifies live behavior without spending Gemini quota or mutating production data (except the optional marked Playbook check).  
-> **Automated counterpart:** Run `npm --prefix web test` (13 offline mocked API/security tests — 0 Gemini calls, 0 real DB writes) and `pytest pipeline/tests/` (7 offline pipeline tests).
+> **Automated counterpart:** Run `npm --prefix web test` (16 offline mocked API/security tests — 0 Gemini calls, 0 real DB writes) and `pytest pipeline/tests/` (7 offline pipeline tests).
 
 ---
 
 ## Pre-Deploy Automated Gate (< 15 seconds locally)
 
 - [ ] **Pipeline unit tests:** `.\.venv\Scripts\python.exe -m pytest pipeline/tests/ -p no:cacheprovider -v` -> `7 passed`.
-- [ ] **Web mocked API & security tests:** `npm --prefix web test` -> `13 passed` (covers all 6 views, anon-key least privilege, missing env clean 500, PostgREST injection defense, 30-min cooldown, non-persisted brief UI, DB daily budget 429, per-IP 429, `error_summary` exclusion, URL sanitization).
+- [ ] **Web mocked API & security tests:** `npm --prefix web test` -> `16 passed` (covers all 6 views, anon-key least privilege, missing env clean 500, PostgREST injection defense, phone/WhatsApp masking across APIs & drawer, 30-min cooldown, non-persisted brief UI, DB daily budget 429, per-IP 429, `error_summary` exclusion, URL sanitization).
 - [ ] **Web production build:** `npm --prefix web run build` -> 0 TypeScript errors, self-hosted `dm-sans-*.woff2` and `jetbrains-mono-*.woff2` emitted in `web/dist/assets/`.
 
 ---
@@ -30,6 +30,7 @@
 - [ ] Toggle `COD`, `WhatsApp`, open `Filters` -> toggle `30d+ Survivors`, and switch Sort (`Longest running`, `Most variants`, `Newest`) -> confirm list updates cleanly.
 - [ ] **Injection smoke test:** Type `lawn*,is_active.eq.false)` in the search box -> confirm **no 500 error** (returns clean 0 or normal filtered results).
 - [ ] Click `Inspect ->` on any card -> **Ad Detail Drawer** slides open showing full copy, extracted PKR/COD/WhatsApp metadata, snapshot history sparkline, and **View on Meta Ad Library** button.
+- [ ] **Phone masking check (Drawer + Network):** Confirm WhatsApp/phone numbers show masked middle digits (`+92 3XX ****XXX`) both in the Drawer (`WhatsApp` row and ad copy) and inside `/api/ads` JSON responses (zero full unmasked mobile digits exposed publicly).
 - [ ] Inspect thumbnail `<img>` in DevTools -> `referrerpolicy="no-referrer"` present; Meta external link has `rel="noopener noreferrer"`.
 
 ### 3. Winning Patterns + PKR Price Checker (`/patterns`)
@@ -42,7 +43,7 @@
 *Commits: `0b8fab3` (`v_brand_intelligence` anon read, `page_id` validation, `page_url` sanitization)*
 - [ ] Open **Brands** -> confirm directory table loads hundreds of Pakistani brands with active ads, max variants, survival days, COD %, and median PKR price.
 - [ ] Type a brand name in **Find a Pakistani brand...** -> confirm smooth filtering without PostgREST errors.
-- [ ] Click any brand row -> **Brand Detail Drawer** slides open with brand KPIs and tracked creatives list.
+- [ ] Click any brand row -> **Brand Detail Drawer** slides open with brand KPIs and tracked creatives list (any inline Pakistani phone numbers in tracked ad copy are masked as `+92 3XX ****XXX`).
 
 ### 5. Ad Copy Lab — Grader & AI Strategy Playbook (`/lab`)
 *Commits: `0b8fab3` (non-persisted `focus_note`, 30-min cache-bust cooldown, prompt delimiting), `c8375b1` (DB daily Gemini budget + per-IP rate limit), `99e83b2` (`proposals/005`)*
@@ -58,7 +59,7 @@
 
 ### 7. Compliance Pages (`/privacy` & `/terms`)
 *Commits: `9cf4d5b` (legal routes & footer links), `173de07` (Meta non-affiliation & honest web-scraping disclosure)*
-- [ ] Click **Privacy** in sidebar bottom bar (and **Privacy Policy** in page footer) -> URL updates to `/privacy`, page displays **"not affiliated with or endorsed by Meta"**, honest Meta Ad Library web-scraping disclosure, self-hosted fonts note, and `mailto:muhammad.kamal.hq@gmail.com` removal link.
+- [ ] Click **Privacy** in sidebar bottom bar (and **Privacy Policy** in page footer) -> URL updates to `/privacy`, page displays **"not affiliated with or endorsed by Meta"**, honest Meta Ad Library web-scraping disclosure, **public phone masking** notice (`+92 300 ****901`), self-hosted fonts note, and `mailto:muhammad.kamal.hq@gmail.com` removal link.
 - [ ] Click **Terms** -> URL updates to `/terms`, displays non-affiliation notice, "as-is" disclaimer, MIT license note, and takedown email.
 - [ ] Hard-refresh directly on `/privacy` and `/terms` -> Vercel SPA rewrite renders the legal page directly (no 404).
 

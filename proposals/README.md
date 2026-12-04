@@ -28,8 +28,20 @@ Merge `security-compliance-audit` -> `main` and wait for **Vercel** production d
 
 ### Step 2 — Apply SQL SECOND (in Supabase SQL Editor)
 1. Paste and run `proposals/004_harden_rpc_and_rls.sql`.
-2. Paste and run `proposals/005_gemini_daily_budget.sql` *(enables global DB-backed daily Gemini budget of 40 calls/day UTC)*.
-3. *(Optional)* Remove any previously stored custom `focus_note` rows:
+2. Paste and run `proposals/005_gemini_daily_budget.sql` *(enables global DB-backed daily Gemini budget of **40 calls/day**, resetting at **00:00 UTC (05:00 Pakistan time)**)*.
+3. **Read-only inspection before optional cleanup:** Count `public.ai_briefs` rows that have a custom `focus_note` and inspect up to 5 of them before deleting:
+   ```sql
+   SELECT COUNT(*) AS rows_with_focus_note
+   FROM public.ai_briefs
+   WHERE focus_note IS NOT NULL;
+
+   SELECT id, industry, focus_note, generated_at, ads_evaluated
+   FROM public.ai_briefs
+   WHERE focus_note IS NOT NULL
+   ORDER BY generated_at DESC
+   LIMIT 5;
+   ```
+4. *(Optional cleanup — run only after inspecting above)* Remove any previously stored custom `focus_note` rows:
    ```sql
    DELETE FROM public.ai_briefs WHERE focus_note IS NOT NULL;
    ```
