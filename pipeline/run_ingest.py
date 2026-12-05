@@ -63,6 +63,24 @@ def _print_quality_scorecard(
     print("=" * 68 + "\n")
 
 
+def select_rotated_seeds(
+    industry: IndustrySlug,
+    queries_per_industry: int,
+    seed_slot: int | None = None,
+    now: datetime | None = None,
+) -> List[str]:
+    """Rotate across all configured Pakistani search seeds every 8 hours."""
+    all_seeds = INDUSTRY_SEARCH_SEEDS.get(industry, [])
+    n = len(all_seeds)
+    if n == 0 or queries_per_industry <= 0:
+        return []
+    ref_now = now or datetime.now(timezone.utc)
+    slot = seed_slot if seed_slot is not None else int(ref_now.timestamp() // (8 * 3600))
+    take = min(queries_per_industry, n)
+    start = (slot * take) % n
+    return [all_seeds[(start + i) % n] for i in range(take)]
+
+
 async def run_ingestion(
     industries: List[IndustrySlug],
     queries_per_industry: int = 2,
@@ -70,6 +88,7 @@ async def run_ingestion(
     dry_run: bool = False,
     headless: bool = True,
     save_json_path: str | None = None,
+    seed_slot: int | None = None,
 ) -> ScrapeRunSummary:
     summary = ScrapeRunSummary(
         started_at=datetime.now(timezone.utc),
@@ -81,9 +100,12 @@ async def run_ingestion(
 
     all_raw: List[RawMetaAd] = []
     errors: List[str] = []
+    slot_used = seed_slot if seed_slot is not None else int(datetime.now(timezone.utc).timestamp() // (8 * 3600))
+    logger.info("Using 8h seed rotation slot=%d", slot_used)
 
     for ind in industries:
-        seeds = INDUSTRY_SEARCH_SEEDS.get(ind, [])[:queries_per_industry]
+        seeds = select_rotated_seeds(ind, queries_per_industry, seed_slot=slot_used)
+        logger.info("Seeds for %s: %s", ind, seeds)
         for query in seeds:
             try:
                 batch = await scrape_meta_graphql(
@@ -155,6 +177,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Skip Supabase writes")
     parser.add_argument("--headed", action="store_true", help="Show Chromium window")
     parser.add_argument("--save-json", type=str, default=None, help="Optional JSON output path")
+    parser.add_argument("--seed-slot", type=int, default=None, help="Optional 8h seed rotation slot override")
     args = parser.parse_args()
 
     requested = [s.strip().lower() for s in args.industries.split(",") if s.strip()]
@@ -173,6 +196,7 @@ def main() -> int:
             dry_run=args.dry_run,
             headless=not args.headed,
             save_json_path=args.save_json,
+            seed_slot=args.seed_slot,
         )
     )
     return 0 if summary.status in ("success", "partial") else 1

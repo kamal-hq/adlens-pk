@@ -22,6 +22,7 @@ from pipeline.enrich.extractor import (
 from pipeline.enrich.pipeline import process_raw_ads
 from pipeline.enrich.season_tagger import tag_season
 from pipeline.quality.gate import compute_content_hash, evaluate_ad_quality
+from pipeline.run_ingest import select_rotated_seeds
 from pipeline.schemas import RawMetaAd
 from pipeline.scraper.parser import find_ad_nodes, parse_graphql_ad_node, parse_json_stream
 
@@ -197,3 +198,28 @@ def test_language_industry_and_hijri_season_tagger():
     assert tag_season(date(2026, 8, 14)) == "independence_day"
     assert tag_season(date(2026, 11, 22)) == "blessed_friday_1111"
     assert tag_season(date(2026, 12, 15)) == "winter_sale"
+
+
+def test_rotated_seeds_cover_all_queries_without_duplicates():
+    from pipeline.config import INDUSTRY_SEARCH_SEEDS
+
+    # Fashion has 6 seeds -> 3 slots x 2 queries cover all 6 uniquely
+    fashion_batches = [select_rotated_seeds("fashion", 2, seed_slot=s) for s in range(3)]
+    assert all(len(b) == 2 and len(set(b)) == 2 for b in fashion_batches)
+    assert {q for b in fashion_batches for q in b} == set(INDUSTRY_SEARCH_SEEDS["fashion"])
+
+    # Electronics has 5 seeds -> 3 consecutive slots cover all 5 without duplicates in any batch
+    elec_batches = [select_rotated_seeds("electronics", 2, seed_slot=s) for s in range(3)]
+    assert all(len(b) == 2 and len(set(b)) == 2 for b in elec_batches)
+    assert {q for b in elec_batches for q in b} == set(INDUSTRY_SEARCH_SEEDS["electronics"])
+
+    # Timestamps 8 hours apart (01:00, 09:00, 17:00 UTC) cycle through consecutive slots
+    t0 = datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc)
+    t1 = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
+    t2 = datetime(2026, 12, 5, 17, 0, tzinfo=timezone.utc)
+    day_seen = {
+        q
+        for ts in (t0, t1, t2)
+        for q in select_rotated_seeds("fashion", 2, now=ts)
+    }
+    assert day_seen == set(INDUSTRY_SEARCH_SEEDS["fashion"])
