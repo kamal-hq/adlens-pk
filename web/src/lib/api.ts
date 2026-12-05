@@ -83,6 +83,14 @@ export interface AdsListResponse {
   page: number
   limit: number
   has_more: boolean
+  preview_limited?: boolean
+}
+
+export interface AuthStatusResponse {
+  authenticated: boolean
+  configured: boolean
+  role: 'owner' | 'guest'
+  expires_at: string | null
 }
 
 export interface AdDetailResponse {
@@ -216,7 +224,7 @@ export interface PipelineResponse {
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init)
+  const res = await fetch(url, { credentials: 'same-origin', ...init })
   const contentType = res.headers.get('content-type') || ''
   if (!contentType.includes('application/json')) {
     throw new Error('API route unavailable in static preview — run via Vercel (`vercel dev`) or deployed Vercel URL.')
@@ -226,6 +234,26 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(json?.error || `Request failed (${res.status})`)
   }
   return json as T
+}
+
+export function apiGetAuth() {
+  return fetchJson<AuthStatusResponse>('/api/auth')
+}
+
+export function apiOwnerLogin(password: string) {
+  return fetchJson<AuthStatusResponse>('/api/auth?action=login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'login', password }),
+  })
+}
+
+export function apiOwnerLogout() {
+  return fetchJson<AuthStatusResponse>('/api/auth?action=logout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'logout' }),
+  })
 }
 
 export function apiGetPulse(industry = 'all', days = 30) {
@@ -258,11 +286,12 @@ export function apiCheckPrice(industry: string, price_pkr: number) {
   })
 }
 
-export function apiGetBrands(q = '', industry = 'all') {
+export function apiGetBrands(q = '', industry = 'all', limit?: number) {
   const qs = new URLSearchParams()
   if (q) qs.set('q', q)
   if (industry && industry !== 'all') qs.set('industry', industry)
-  return fetchJson<{ items: BrandItem[]; total: number }>(`/api/brands?${qs.toString()}`)
+  if (limit !== undefined) qs.set('limit', String(limit))
+  return fetchJson<{ items: BrandItem[]; total: number; preview_limited?: boolean }>(`/api/brands?${qs.toString()}`)
 }
 
 export function apiGetBrandDetail(pageId: string) {

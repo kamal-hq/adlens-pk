@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { GoogleGenAI, Type } from '@google/genai'
 import { sbFetch } from './_lib/supabase.js'
+import { isOwnerAuthenticated } from './_lib/auth.js'
 import {
   computePercentileValue,
   formatPkr,
@@ -126,8 +127,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // ACTION 2: AI Strategy Playbook (Gemini 2.5 Flash + 6h Shared Industry Cache)
     if (action === 'brief') {
+      res.setHeader('Cache-Control', 'private, no-store')
+      res.setHeader('Vary', 'Cookie')
+
+      const isOwner = isOwnerAuthenticated(req)
       const focusNote = sanitizePromptFragment(body.focus_note, 140)
       const forceRefresh = Boolean(body.force_refresh)
+
+      if ((Boolean(focusNote) || forceRefresh) && !isOwner) {
+        return res.status(401).json({
+          error: 'Custom product briefs and manual refresh require Owner sign-in.',
+          auth_required: true,
+        })
+      }
 
       // Check shared industry cache in ai_briefs (6h normal TTL, 30-min minimum cooldown even on force_refresh
       // so anonymous callers cannot bypass cache in a loop to burn Gemini quota or flood DB).

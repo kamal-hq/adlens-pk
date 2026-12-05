@@ -33,10 +33,12 @@ export function PrivacyPolicyPage({ onBack }: { onBack: () => void }) {
           <span className="sectionNumber">01 / WHAT DATA WE COLLECT FROM VISITORS</span>
           <h2>Minimal &amp; ephemeral by design</h2>
           <p>
-            AdLens PK does not require registration, does not offer user login, does not set advertising
-            or analytics cookies, and does not write to browser <code>localStorage</code> or{' '}
-            <code>sessionStorage</code>. Web fonts (<code>DM Sans</code> and <code>JetBrains Mono</code>)
-            are self-hosted so your browser makes no third-party font requests.
+            AdLens PK does not require public registration, sets no advertising or analytics
+            cookies for visitors, and does not write to browser <code>localStorage</code> or{' '}
+            <code>sessionStorage</code>. Only the site owner can sign in via a single strictly-necessary{' '}
+            <code>HttpOnly</code> session cookie (<code>adlens_owner_session</code>) to unlock full
+            dataset pagination and AI prompt controls. Web fonts (<code>DM Sans</code> and{' '}
+            <code>JetBrains Mono</code>) are self-hosted so your browser makes no third-party font requests.
           </p>
           <ul>
             <li>

@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
+import { sbFetch } from './_lib/supabase.js'
+import { isOwnerAuthenticated } from './_lib/auth.js'
 import { formatPkr, getAccentForIndustry, getMonogram, HOOK_LABELS, INDUSTRY_LABELS } from './_lib/analytics.js'
 import {
   ALLOWED_AD_SORTS,
@@ -114,9 +115,14 @@ function formatAdDto(ad: DbAd) {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.setHeader('Vary', 'Cookie')
+
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' })
   }
+
+  const isOwner = isOwnerAuthenticated(req)
 
   try {
     // Detail mode: /api/ads?id=<ad_archive_id>
@@ -144,7 +150,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!adRows || !adRows.length) {
         return res.status(404).json({ error: 'Ad not found' })
       }
-      setCorsAndCache(res, 60)
       return res.status(200).json({
         ad: formatAdDto(adRows[0]),
         snapshots: snapshots ?? [],
@@ -152,6 +157,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     // Explorer list mode (strictly allowlisted filters & sanitized search)
+    const requestedPage = Math.max(1, Math.floor(Number(req.query.page) || 1))
+    if (!isOwner && requestedPage > 1) {
+      return res.status(401).json({
+        error: 'Owner sign-in is required to browse beyond the Page 1 preview.',
+        auth_required: true,
+      })
+    }
+
     const q = sanitizeSearchQuery(req.query.q)
     const industry = validateAllowlist(req.query.industry, ALLOWED_INDUSTRIES)
     const activeOnly = req.query.active !== 'false'
@@ -163,8 +176,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const lang = validateAllowlist(req.query.lang, ALLOWED_LANGUAGES)
     const media = validateAllowlist(req.query.media, ALLOWED_MEDIA_TYPES)
     const sort = validateAllowlist(req.query.sort, ALLOWED_AD_SORTS) || 'days_desc'
-    const page = Math.min(200, Math.max(1, Math.floor(Number(req.query.page) || 1)))
-    const limit = Math.min(60, Math.max(6, Math.floor(Number(req.query.limit) || 24)))
+    const page = isOwner ? Math.min(200, requestedPage) : 1
+    const limit = isOwner
+      ? Math.min(60, Math.max(6, Math.floor(Number(req.query.limit) || 24)))
+      : Math.min(24, Math.max(6, Math.floor(Number(req.query.limit) || 24)))
     const offset = (page - 1) * limit
 
     const orderMap: Record<string, string> = {
@@ -200,13 +215,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const items = (data ?? []).map(formatAdDto)
     const total = count ?? items.length
 
-    setCorsAndCache(res, 45)
     return res.status(200).json({
       items,
       total,
       page,
       limit,
-      has_more: offset + items.length < total,
+      has_more: isOwner ? offset + items.length < total : false,
+      preview_limited: !isOwner && total > items.length,
     })
   } catch (err) {
     return sendServerError(res, 'ads', err)

@@ -19,6 +19,8 @@ import patternsHandler from '../api/patterns.js'
 import brandsHandler from '../api/brands.js'
 import labHandler from '../api/lab.js'
 import pipelineHandler from '../api/pipeline.js'
+import authHandler from '../api/auth.js'
+import { createSessionToken, resetLoginRateLimitsForTests } from '../api/_lib/auth.js'
 import { consumeGlobalGeminiBudget, resetPerIpBucketsForTests } from '../api/_lib/rateLimit.js'
 import { maskPhoneInUrl, maskPhoneNumber, maskPhoneNumbersInText } from '../api/_lib/validation.js'
 
@@ -127,6 +129,8 @@ function withMockEnvAndFetch(
       'GEMINI_API_KEY',
       'GEMINI_DAILY_BUDGET',
       'BUDGET_ENFORCED',
+      'OWNER_PASSWORD',
+      'SESSION_SECRET',
     ]
     for (const k of keys) prevEnv[k] = process.env[k]
 
@@ -137,6 +141,8 @@ function withMockEnvAndFetch(
     process.env.GEMINI_API_KEY = ''
     delete process.env.GEMINI_DAILY_BUDGET
     delete process.env.BUDGET_ENFORCED
+    process.env.OWNER_PASSWORD = 'test-owner-password-2026'
+    process.env.SESSION_SECRET = '0123456789abcdef0123456789abcdef'
 
     for (const [k, v] of Object.entries(envOverrides)) {
       if (v === undefined) delete process.env[k]
@@ -165,6 +171,7 @@ function withMockEnvAndFetch(
     }) as typeof fetch
 
     resetPerIpBucketsForTests()
+    resetLoginRateLimitsForTests()
     try {
       await fn(calls)
     } finally {
@@ -369,6 +376,7 @@ test('View 5 (Lab Brief): custom focus_note returns brief without persisting to 
       makeReq({
         method: 'POST',
         query: { action: 'brief' },
+        headers: { 'x-forwarded-for': '203.0.113.10', cookie: `adlens_owner_session=${createSessionToken().token}` },
         body: { industry: 'fashion', focus_note: 'My confidential winter shawl Rs 3499' },
       }),
       out.res,
@@ -403,6 +411,7 @@ test('View 5 (Lab Brief): returns friendly HTTP 429 when DB daily Gemini budget 
       makeReq({
         method: 'POST',
         query: { action: 'brief' },
+        headers: { 'x-forwarded-for': '203.0.113.10', cookie: `adlens_owner_session=${createSessionToken().token}` },
         body: { industry: 'fashion', focus_note: 'winter lawn' },
       }),
       out.res,
@@ -424,11 +433,17 @@ test('View 5 (Lab Brief): per-IP limiter blocks 6th burst request with 429 + Ret
     return jsonResponse([])
   },
   async () => {
+    const ownerCookie = `adlens_owner_session=${createSessionToken().token}`
     // First 5 requests consume per-IP tokens (blocked by mocked DB budget before Gemini)
     for (let i = 0; i < 5; i++) {
       const r = makeRes()
       await labHandler(
-        makeReq({ method: 'POST', query: { action: 'brief' }, body: { industry: 'fashion', focus_note: `test ${i}` } }),
+        makeReq({
+          method: 'POST',
+          query: { action: 'brief' },
+          headers: { 'x-forwarded-for': '203.0.113.10', cookie: ownerCookie },
+          body: { industry: 'fashion', focus_note: `test ${i}` },
+        }),
         r.res,
       )
       assert.equal(r.statusCode, 429)
@@ -437,7 +452,12 @@ test('View 5 (Lab Brief): per-IP limiter blocks 6th burst request with 429 + Ret
     // 6th request from same IP hits per-IP rate limiter BEFORE even calling DB RPC
     const sixth = makeRes()
     await labHandler(
-      makeReq({ method: 'POST', query: { action: 'brief' }, body: { industry: 'fashion', focus_note: 'test 6' } }),
+      makeReq({
+        method: 'POST',
+        query: { action: 'brief' },
+        headers: { 'x-forwarded-for': '203.0.113.10', cookie: ownerCookie },
+        body: { industry: 'fashion', focus_note: 'test 6' },
+      }),
       sixth.res,
     )
     assert.equal(sixth.statusCode, 429)
@@ -511,6 +531,7 @@ test('View 5 (Lab Brief): 30-min cooldown returns cached brief even on force_ref
       makeReq({
         method: 'POST',
         query: { action: 'brief' },
+        headers: { 'x-forwarded-for': '203.0.113.10', cookie: `adlens_owner_session=${createSessionToken().token}` },
         body: { industry: 'fashion', force_refresh: true },
       }),
       out.res,
@@ -724,12 +745,14 @@ test('View 5 (Lab Brief): denies live Gemini calls with 503 under BUDGET_ENFORCE
     throw new Error(`Unexpected external fetch (Gemini must NOT be called!): ${call.url}`)
   },
   async () => {
+    const ownerCookie = `adlens_owner_session=${createSessionToken().token}`
     // 1. Missing SUPABASE_SERVICE_ROLE_KEY -> live Gemini call DENIED with 503
     const noKeyOut = makeRes()
     await labHandler(
       makeReq({
         method: 'POST',
         query: { action: 'brief' },
+        headers: { 'x-forwarded-for': '203.0.113.10', cookie: ownerCookie },
         body: { industry: 'fashion', focus_note: 'custom lawn suit' },
       }),
       noKeyOut.res,
@@ -747,6 +770,7 @@ test('View 5 (Lab Brief): denies live Gemini calls with 503 under BUDGET_ENFORCE
       makeReq({
         method: 'POST',
         query: { action: 'brief' },
+        headers: { 'x-forwarded-for': '203.0.113.10', cookie: ownerCookie },
         body: { industry: 'fashion', focus_note: 'another custom note' },
       }),
       rpcErrOut.res,
@@ -766,5 +790,212 @@ test('View 5 (Lab Brief): denies live Gemini calls with 503 under BUDGET_ENFORCE
     )
     assert.equal(cachedOut.statusCode, 200)
     assert.equal(cachedOut.body.cached, true)
+  },
+))
+
+// ---------------------------------------------------------------------------
+// 10. Single-Owner Auth & Public Preview Limits
+// ---------------------------------------------------------------------------
+test('Auth: single-owner login sets HttpOnly cookie, enforces 5/15m lockout, logs out, and fails closed when unconfigured', withMockEnvAndFetch(
+  {},
+  () => jsonResponse([]),
+  async () => {
+    const guestStatus = makeRes()
+    await authHandler(makeReq({ method: 'GET' }), guestStatus.res)
+    assert.equal(guestStatus.statusCode, 200)
+    assert.equal(guestStatus.body.authenticated, false)
+    assert.equal(guestStatus.body.role, 'guest')
+
+    // 5 bad passwords -> 401, then 6th hits 429 lockout
+    for (let i = 0; i < 5; i++) {
+      const bad = makeRes()
+      await authHandler(
+        makeReq({ method: 'POST', query: { action: 'login' }, body: { password: 'wrong-password' } }),
+        bad.res,
+      )
+      assert.equal(bad.statusCode, 401)
+    }
+    const locked = makeRes()
+    await authHandler(
+      makeReq({ method: 'POST', query: { action: 'login' }, body: { password: 'test-owner-password-2026' } }),
+      locked.res,
+    )
+    assert.equal(locked.statusCode, 429)
+    assert.ok(Number(locked.headers['retry-after']) > 0)
+
+    // Login from another IP succeeds & issues HttpOnly cookie
+    const ok = makeRes()
+    await authHandler(
+      makeReq({
+        method: 'POST',
+        query: { action: 'login' },
+        headers: { 'x-forwarded-for': '198.51.100.7' },
+        body: { password: 'test-owner-password-2026' },
+      }),
+      ok.res,
+    )
+    assert.equal(ok.statusCode, 200)
+    assert.equal(ok.body.authenticated, true)
+    assert.equal(ok.body.role, 'owner')
+    const setCookie = ok.headers['set-cookie'] || ''
+    assert.match(setCookie, /adlens_owner_session=/)
+    assert.match(setCookie, /HttpOnly/)
+    assert.match(setCookie, /SameSite=Lax/)
+
+    // Cookie unlocks GET /api/auth
+    const cookieVal = setCookie.split(';')[0]
+    const authedStatus = makeRes()
+    await authHandler(makeReq({ method: 'GET', headers: { cookie: cookieVal } }), authedStatus.res)
+    assert.equal(authedStatus.statusCode, 200)
+    assert.equal(authedStatus.body.authenticated, true)
+    assert.equal(authedStatus.body.role, 'owner')
+
+    // Logout clears cookie
+    const outRes = makeRes()
+    await authHandler(makeReq({ method: 'POST', query: { action: 'logout' }, headers: { cookie: cookieVal } }), outRes.res)
+    assert.equal(outRes.statusCode, 200)
+    assert.match(outRes.headers['set-cookie'] || '', /Max-Age=0/)
+
+    // Unconfigured OWNER_PASSWORD fails closed with 503
+    delete process.env.OWNER_PASSWORD
+    const unconf = makeRes()
+    await authHandler(
+      makeReq({
+        method: 'POST',
+        query: { action: 'login' },
+        headers: { 'x-forwarded-for': '198.51.100.8' },
+        body: { password: 'anything' },
+      }),
+      unconf.res,
+    )
+    assert.equal(unconf.statusCode, 503)
+  },
+))
+
+test('Auth (Explorer): guest capped at page 1 (24 ads, preview_limited) and blocked on page=2; Owner unlocks full pagination', withMockEnvAndFetch(
+  {},
+  () => jsonResponse([SAMPLE_AD], 200, { 'content-range': '0-0/120' }),
+  async (calls) => {
+    const guestPage1 = makeRes()
+    await adsHandler(makeReq({ query: { limit: '60', page: '1' } }), guestPage1.res)
+    assert.equal(guestPage1.statusCode, 200)
+    assert.equal(guestPage1.body.limit, 24)
+    assert.equal(guestPage1.body.has_more, false)
+    assert.equal(guestPage1.body.preview_limited, true)
+    assert.match(guestPage1.headers['cache-control'] || '', /no-store/)
+    assert.match(decodeURIComponent(calls[0].url), /limit=24/)
+
+    const guestPage2 = makeRes()
+    await adsHandler(makeReq({ query: { page: '2' } }), guestPage2.res)
+    assert.equal(guestPage2.statusCode, 401)
+    assert.equal(guestPage2.body.auth_required, true)
+
+    const ownerCookie = `adlens_owner_session=${createSessionToken().token}`
+    const ownerPage2 = makeRes()
+    await adsHandler(
+      makeReq({ query: { page: '2', limit: '30' }, headers: { cookie: ownerCookie } }),
+      ownerPage2.res,
+    )
+    assert.equal(ownerPage2.statusCode, 200)
+    assert.equal(ownerPage2.body.page, 2)
+    assert.equal(ownerPage2.body.limit, 30)
+    assert.equal(ownerPage2.body.has_more, true)
+    assert.equal(ownerPage2.body.preview_limited, false)
+  },
+))
+
+test('Auth (Brands): guest capped at Top 20 preview; Owner unlocks full directory', withMockEnvAndFetch(
+  {},
+  () => jsonResponse([{
+    page_id: SAMPLE_AD.page_id,
+    page_name: SAMPLE_AD.page_name,
+    page_url: 'https://facebook.com/fashiondrop',
+    primary_industry: 'fashion',
+    page_like_count: 2806,
+    active_ads_count: 6,
+    total_ads_seen: 8,
+    max_variants: 6,
+    first_seen_at: '2026-11-22T00:00:00Z',
+    last_seen_at: '2026-11-28T00:00:00Z',
+    avg_days_active: 48,
+    cod_pct: 100,
+    whatsapp_pct: 100,
+    median_pkr: 2499,
+  }], 200, { 'content-range': '0-0/372' }),
+  async (calls) => {
+    const guestBrands = makeRes()
+    await brandsHandler(makeReq({ query: { limit: '500' } }), guestBrands.res)
+    assert.equal(guestBrands.statusCode, 200)
+    assert.equal(guestBrands.body.total, 372)
+    assert.equal(guestBrands.body.preview_limited, true)
+    assert.match(decodeURIComponent(calls[0].url), /limit=20/)
+
+    const ownerCookie = `adlens_owner_session=${createSessionToken().token}`
+    const ownerBrands = makeRes()
+    await brandsHandler(
+      makeReq({ query: { limit: '500' }, headers: { cookie: ownerCookie } }),
+      ownerBrands.res,
+    )
+    assert.equal(ownerBrands.statusCode, 200)
+    assert.match(decodeURIComponent(calls[1].url), /limit=500/)
+  },
+))
+
+test('Auth (Lab): guest blocked from custom focus_note and force_refresh with 401 while shared cache still loads', withMockEnvAndFetch(
+  { GEMINI_API_KEY: 'fake_key_never_called' },
+  (call) => {
+    if (call.url.includes('/rest/v1/ads')) return jsonResponse([SAMPLE_AD])
+    if (call.url.includes('/rest/v1/ai_briefs')) {
+      return jsonResponse([{
+        generated_at: new Date().toISOString(),
+        ads_evaluated: 76,
+        brief_json: {
+          title: 'Fashion · Cached Brief',
+          whitespace_headline: 'Lead with proof',
+          whitespace_body: 'Proof beats generic discounts.',
+          angle_headline: 'Trust-first',
+          angle_body: 'Pair COD with video.',
+          suggested_hooks: ['Hook 1'],
+          offer_structure: 'Rs. 2,499 + COD',
+        },
+      }])
+    }
+    throw new Error(`Must NOT reach Gemini or budget RPC for guest: ${call.url}`)
+  },
+  async () => {
+    const guestCustom = makeRes()
+    await labHandler(
+      makeReq({
+        method: 'POST',
+        query: { action: 'brief' },
+        body: { industry: 'fashion', focus_note: 'custom lawn focus' },
+      }),
+      guestCustom.res,
+    )
+    assert.equal(guestCustom.statusCode, 401)
+    assert.equal(guestCustom.body.auth_required, true)
+
+    const guestRefresh = makeRes()
+    await labHandler(
+      makeReq({
+        method: 'POST',
+        query: { action: 'brief' },
+        body: { industry: 'fashion', force_refresh: true },
+      }),
+      guestRefresh.res,
+    )
+    assert.equal(guestRefresh.statusCode, 401)
+
+    const guestCached = makeRes()
+    await labHandler(
+      makeReq({
+        method: 'POST',
+        query: { action: 'brief' },
+        body: { industry: 'fashion' },
+      }),
+      guestCached.res,
+    )
+    assert.equal(guestCached.statusCode, 200)
+    assert.equal(guestCached.body.cached, true)
   },
 ))

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   Activity, ArrowRight, Bookmark, Boxes, Check, Clipboard, Database,
-  ExternalLink, Filter, Gauge, HeartPulse, LayoutDashboard, Menu,
-  PackageSearch, RefreshCw, Search, Sparkles, TrendingUp, X, Zap,
+  ExternalLink, Filter, Gauge, HeartPulse, LayoutDashboard, Lock, LogOut, Menu,
+  PackageSearch, RefreshCw, Search, ShieldCheck, Sparkles, TrendingUp, X, Zap,
 } from 'lucide-react'
 import { PrivacyPolicyPage, TermsOfServicePage } from './components/LegalPages'
 import {
@@ -10,12 +10,15 @@ import {
   apiGenerateBrief,
   apiGetAdDetail,
   apiGetAds,
+  apiGetAuth,
   apiGetBrandDetail,
   apiGetBrands,
   apiGetPatterns,
   apiGetPipeline,
   apiGetPulse,
   apiGradeCopy,
+  apiOwnerLogin,
+  apiOwnerLogout,
   CANONICAL_INDUSTRIES,
   formatPkrClient,
   formatRelativeTime,
@@ -82,6 +85,9 @@ function Sidebar({
   close,
   syncText,
   seasonLabel,
+  isOwner,
+  onOpenLogin,
+  onLogout,
 }: {
   page: Page
   setPage: (p: Page) => void
@@ -89,6 +95,9 @@ function Sidebar({
   close: () => void
   syncText: string
   seasonLabel: string
+  isOwner: boolean
+  onOpenLogin: () => void
+  onLogout: () => void
 }) {
   return (
     <>
@@ -133,6 +142,22 @@ function Sidebar({
               <small>{syncText}</small>
             </div>
           </div>
+          {isOwner ? (
+            <div className="ownerBadge">
+              <span><ShieldCheck size={13} /> Owner · Full access</span>
+              <button type="button" onClick={onLogout} title="Sign out of Owner session">
+                <LogOut size={13} /> Sign out
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="ownerBtn"
+              onClick={() => { onOpenLogin(); close() }}
+            >
+              <Lock size={13} /> <span>Owner sign in</span>
+            </button>
+          )}
           <div className="beta">PK DATASET <b>V2</b></div>
           <div className="sideLegal">
             <button
@@ -151,6 +176,91 @@ function Sidebar({
           </div>
         </div>
       </aside>
+    </>
+  )
+}
+
+function OwnerLoginModal({
+  open,
+  onClose,
+  onSuccess,
+}: {
+  open: boolean
+  onClose: () => void
+  onSuccess: () => void
+}) {
+  const [password, setPassword] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  if (!open) return null
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!password) {
+      setError('Enter your owner password.')
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    try {
+      const res = await apiOwnerLogin(password)
+      if (res.authenticated) {
+        setPassword('')
+        onSuccess()
+        onClose()
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sign-in failed')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <>
+      <button type="button" aria-label="Close sign-in dialog" className="modalScrim" onClick={onClose} />
+      <div className="loginModal" role="dialog" aria-modal="true" aria-labelledby="owner-login-title">
+        <div className="drawerHead">
+          <div>
+            <span className="eyebrow">Single-owner access</span>
+            <h2 id="owner-login-title">Owner sign in</h2>
+          </div>
+          <button type="button" className="iconButton" onClick={onClose}><X size={18} /></button>
+        </div>
+        <p className="loginCopy">
+          Public visitors see preview slices only. Sign in with the owner password to unlock full Explorer pagination, the complete Brands directory, and custom Lab playbooks.
+        </p>
+        {error && <div className="statusNotice"><span>{error}</span></div>}
+        <form onSubmit={submit}>
+          <label className="loginField">
+            <span>OWNER PASSWORD</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter owner password"
+              autoComplete="current-password"
+              autoFocus
+            />
+          </label>
+          <div className="loginActions">
+            <button type="button" className="legalBackBtn" onClick={onClose}>Cancel</button>
+            <button type="submit" className="primaryButton" disabled={submitting}>
+              <Lock size={14} /> {submitting ? 'Verifying...' : 'Unlock full access'}
+            </button>
+          </div>
+        </form>
+      </div>
     </>
   )
 }
@@ -512,7 +622,15 @@ function AdCard({ ad, inspect }: { ad: AdDto; inspect: (a: AdDto) => void }) {
   )
 }
 
-function Explorer({ globalIndustry }: { globalIndustry: string }) {
+function Explorer({
+  globalIndustry,
+  isOwner,
+  onOpenLogin,
+}: {
+  globalIndustry: string
+  isOwner: boolean
+  onOpenLogin: () => void
+}) {
   const [query, setQuery] = useState('')
   const [industry, setIndustry] = useState(globalIndustry)
   const [activeOnly, setActiveOnly] = useState(true)
@@ -524,9 +642,12 @@ function Explorer({ globalIndustry }: { globalIndustry: string }) {
   const [lang, setLang] = useState('all')
   const [media, setMedia] = useState('all')
   const [sort, setSort] = useState('days_desc')
+  const [page, setPage] = useState(1)
 
   const [items, setItems] = useState<AdDto[]>([])
   const [total, setTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [previewLimited, setPreviewLimited] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<AdDto | null>(null)
@@ -535,7 +656,12 @@ function Explorer({ globalIndustry }: { globalIndustry: string }) {
   useEffect(() => { setIndustry(globalIndustry) }, [globalIndustry])
 
   useEffect(() => {
+    setPage(1)
+  }, [query, industry, activeOnly, cod, whatsapp, freeDelivery, minDays, lang, media, sort, isOwner])
+
+  useEffect(() => {
     let alive = true
+    const activePage = isOwner ? page : 1
     const timer = setTimeout(() => {
       setLoading(true)
       setError(null)
@@ -550,12 +676,15 @@ function Explorer({ globalIndustry }: { globalIndustry: string }) {
         lang,
         media,
         sort,
-        limit: 30,
+        page: activePage,
+        limit: 24,
       })
         .then((res) => {
           if (!alive) return
           setItems(res.items)
           setTotal(res.total)
+          setHasMore(res.has_more)
+          setPreviewLimited(Boolean(res.preview_limited))
         })
         .catch((e) => {
           if (alive) setError(e instanceof Error ? e.message : 'Failed to load ads')
@@ -565,7 +694,7 @@ function Explorer({ globalIndustry }: { globalIndustry: string }) {
         })
     }, 220)
     return () => { alive = false; clearTimeout(timer) }
-  }, [query, industry, activeOnly, cod, whatsapp, freeDelivery, minDays, lang, media, sort])
+  }, [query, industry, activeOnly, cod, whatsapp, freeDelivery, minDays, lang, media, sort, page, isOwner])
 
   useEffect(() => {
     if (!selected) { setDetail(null); return }
@@ -653,9 +782,42 @@ function Explorer({ globalIndustry }: { globalIndustry: string }) {
           Try clearing one of your filters or switching to All industries.
         </div>
       ) : (
-        <section className="adGrid">
-          {items.map((a) => <AdCard key={a.id} ad={a} inspect={setSelected} />)}
-        </section>
+        <>
+          <section className="adGrid">
+            {items.map((a) => <AdCard key={a.id} ad={a} inspect={setSelected} />)}
+          </section>
+          {previewLimited && !isOwner && (
+            <div className="previewBanner">
+              <span>
+                <strong>Public preview:</strong> showing {items.length} of {total.toLocaleString()} clean Pakistani ads. Owner sign-in unlocks full pagination.
+              </span>
+              <button type="button" className="legalBackBtn" onClick={onOpenLogin}>
+                <Lock size={13} /> Owner sign in
+              </button>
+            </div>
+          )}
+          {isOwner && total > 24 && (
+            <div className="paginationBar">
+              <button
+                type="button"
+                className="legalBackBtn"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </button>
+              <span>Page {page} of {Math.max(1, Math.ceil(total / 24))}</span>
+              <button
+                type="button"
+                className="legalBackBtn"
+                disabled={!hasMore}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {selected && (
@@ -877,14 +1039,20 @@ function BrandsPage({
   globalIndustry,
   selectedPageId,
   setSelectedPageId,
+  isOwner,
+  onOpenLogin,
 }: {
   globalIndustry: string
   selectedPageId: string | null
   setSelectedPageId: (id: string | null) => void
+  isOwner: boolean
+  onOpenLogin: () => void
 }) {
   const [q, setQ] = useState('')
   const [industry, setIndustry] = useState(globalIndustry)
   const [items, setItems] = useState<BrandItem[]>([])
+  const [totalCount, setTotalCount] = useState(0)
+  const [previewLimited, setPreviewLimited] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [brandDetail, setBrandDetail] = useState<BrandDetailResponse | null>(null)
@@ -896,13 +1064,18 @@ function BrandsPage({
     const timer = setTimeout(() => {
       setLoading(true)
       setError(null)
-      apiGetBrands(q, industry)
-        .then((res) => { if (alive) setItems(res.items) })
+      apiGetBrands(q, industry, isOwner ? 500 : 20)
+        .then((res) => {
+          if (!alive) return
+          setItems(res.items)
+          setTotalCount(res.total)
+          setPreviewLimited(Boolean(res.preview_limited))
+        })
         .catch((e) => { if (alive) setError(e instanceof Error ? e.message : 'Failed to load brands') })
         .finally(() => { if (alive) setLoading(false) })
     }, 200)
     return () => { alive = false; clearTimeout(timer) }
-  }, [q, industry])
+  }, [q, industry, isOwner])
 
   useEffect(() => {
     if (!selectedPageId) { setBrandDetail(null); return }
@@ -978,6 +1151,17 @@ function BrandsPage({
         </table>
       </div>
 
+      {previewLimited && !isOwner && (
+        <div className="previewBanner">
+          <span>
+            <strong>Public preview:</strong> showing Top {items.length} of {totalCount.toLocaleString()} tracked Pakistani brands. Owner sign-in unlocks the full directory.
+          </span>
+          <button type="button" className="legalBackBtn" onClick={onOpenLogin}>
+            <Lock size={13} /> Owner sign in
+          </button>
+        </div>
+      )}
+
       {selectedPageId && brandDetail && (
         <>
           <button className="drawerScrim" onClick={() => setSelectedPageId(null)} />
@@ -1023,7 +1207,15 @@ function BrandsPage({
   )
 }
 
-function Lab({ globalIndustry }: { globalIndustry: string }) {
+function Lab({
+  globalIndustry,
+  isOwner,
+  onOpenLogin,
+}: {
+  globalIndustry: string
+  isOwner: boolean
+  onOpenLogin: () => void
+}) {
   const [tab, setTab] = useState<'grade' | 'brief'>('grade')
   const [industry, setIndustry] = useState(globalIndustry === 'all' ? 'fashion' : globalIndustry)
   const [copy, setCopy] = useState(
@@ -1064,7 +1256,11 @@ function Lab({ globalIndustry }: { globalIndustry: string }) {
     setGenerating(true)
     setError(null)
     try {
-      const res = await apiGenerateBrief({ industry, focus_note: focusNote, force_refresh: forceRefresh })
+      const res = await apiGenerateBrief({
+        industry,
+        focus_note: isOwner ? focusNote : '',
+        force_refresh: isOwner ? forceRefresh : false,
+      })
       setBriefRes(res)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Brief generation failed')
@@ -1074,10 +1270,10 @@ function Lab({ globalIndustry }: { globalIndustry: string }) {
   }
 
   useEffect(() => {
-    if (tab === 'brief' && !briefRes && !generating) {
+    if (tab === 'brief' && !generating) {
       runBrief(false)
     }
-  }, [tab])
+  }, [tab, industry])
 
   const scorePct = grade?.score ?? 0
   const ringBg = `conic-gradient(var(--yellow) ${scorePct}%, #27385f 0)`
@@ -1165,13 +1361,24 @@ function Lab({ globalIndustry }: { globalIndustry: string }) {
               ))}
             </select>
             <input
-              value={focusNote}
+              value={isOwner ? focusNote : ''}
+              disabled={!isOwner}
               onChange={(e) => setFocusNote(e.target.value)}
-              placeholder="Optional focus (e.g. Unstitched winter khaddar Rs. 2,999)"
+              placeholder={
+                isOwner
+                  ? 'Optional focus (e.g. Unstitched winter khaddar Rs. 2,999)'
+                  : 'Owner sign-in unlocks custom product focus & manual refresh'
+              }
             />
-            <button className="primaryButton" disabled={generating} onClick={() => runBrief(true)}>
-              <RefreshCw size={14} /> {generating ? 'Synthesizing...' : 'Generate brief'}
-            </button>
+            {isOwner ? (
+              <button className="primaryButton" disabled={generating} onClick={() => runBrief(true)}>
+                <RefreshCw size={14} /> {generating ? 'Synthesizing...' : 'Generate brief'}
+              </button>
+            ) : (
+              <button type="button" className="legalBackBtn" onClick={onOpenLogin}>
+                <Lock size={14} /> Owner sign in
+              </button>
+            )}
           </div>
 
           {briefRes ? (
@@ -1353,6 +1560,22 @@ export default function App() {
   const [selectedBrandId, setSelectedBrandId] = useState<string | null>(null)
   const [syncText, setSyncText] = useState('Connecting...')
   const [seasonLabel, setSeasonLabel] = useState('Live PK market')
+  const [isOwner, setIsOwner] = useState(false)
+  const [loginOpen, setLoginOpen] = useState(false)
+
+  useEffect(() => {
+    apiGetAuth()
+      .then((res) => setIsOwner(Boolean(res.authenticated)))
+      .catch(() => setIsOwner(false))
+  }, [])
+
+  const handleLogout = async () => {
+    try {
+      await apiOwnerLogout()
+    } finally {
+      setIsOwner(false)
+    }
+  }
 
   const setPage = (next: Page) => {
     setPageState(next)
@@ -1391,6 +1614,14 @@ export default function App() {
         close={() => setMenu(false)}
         syncText={syncText}
         seasonLabel={seasonLabel}
+        isOwner={isOwner}
+        onOpenLogin={() => setLoginOpen(true)}
+        onLogout={handleLogout}
+      />
+      <OwnerLoginModal
+        open={loginOpen}
+        onClose={() => setLoginOpen(false)}
+        onSuccess={() => setIsOwner(true)}
       />
       <div className="workspace">
         <Header
@@ -1409,16 +1640,30 @@ export default function App() {
               onMetaUpdate={(s, season) => { setSyncText(s); setSeasonLabel(season) }}
             />
           )}
-          {page === 'explorer' && <Explorer globalIndustry={globalIndustry} />}
+          {page === 'explorer' && (
+            <Explorer
+              globalIndustry={globalIndustry}
+              isOwner={isOwner}
+              onOpenLogin={() => setLoginOpen(true)}
+            />
+          )}
           {page === 'patterns' && <Patterns globalIndustry={globalIndustry} />}
           {page === 'brands' && (
             <BrandsPage
               globalIndustry={globalIndustry}
               selectedPageId={selectedBrandId}
               setSelectedPageId={setSelectedBrandId}
+              isOwner={isOwner}
+              onOpenLogin={() => setLoginOpen(true)}
             />
           )}
-          {page === 'lab' && <Lab globalIndustry={globalIndustry} />}
+          {page === 'lab' && (
+            <Lab
+              globalIndustry={globalIndustry}
+              isOwner={isOwner}
+              onOpenLogin={() => setLoginOpen(true)}
+            />
+          )}
           {page === 'pipeline' && <PipelinePage />}
           {page === 'privacy' && <PrivacyPolicyPage onBack={() => setPage('pulse')} />}
           {page === 'terms' && <TermsOfServicePage onBack={() => setPage('pulse')} />}

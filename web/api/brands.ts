@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
+import { sbFetch } from './_lib/supabase.js'
+import { isOwnerAuthenticated } from './_lib/auth.js'
 import { formatPkr, getMonogram, INDUSTRY_LABELS } from './_lib/analytics.js'
 import {
   ALLOWED_INDUSTRIES,
@@ -31,9 +32,14 @@ interface BrandViewRow {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.setHeader('Vary', 'Cookie')
+
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' })
   }
+
+  const isOwner = isOwnerAuthenticated(req)
 
   try {
     // Brand detail mode: /api/brands?page_id=<id>
@@ -51,7 +57,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             select: 'ad_archive_id,ad_copy,headline,media_type,media_thumb_url,primary_cta,is_active,days_active,collation_count,price_pkr,has_cod,has_whatsapp,hook_type,language,start_date',
             page_id: `eq.${pageId}`,
             order: 'is_active.desc,days_active.desc.nullslast',
-            limit: 40,
+            limit: isOwner ? 40 : 10,
           },
         }),
       ])
@@ -60,7 +66,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(404).json({ error: 'Brand not found' })
       }
       const b = brandRows[0]
-      setCorsAndCache(res, 60)
       return res.status(200).json({
         brand: {
           page_id: b.page_id,
@@ -89,10 +94,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       })
     }
 
-    // Directory list mode
+    // Directory list mode (guest capped at Top 20 preview; Owner unlocks up to 500)
     const q = sanitizeSearchQuery(req.query.q)
     const industry = validateAllowlist(req.query.industry, ALLOWED_INDUSTRIES)
-    const limit = Math.min(100, Math.max(10, Math.floor(Number(req.query.limit) || 50)))
+    const limit = isOwner
+      ? Math.min(500, Math.max(10, Math.floor(Number(req.query.limit) || 500)))
+      : Math.min(20, Math.max(1, Math.floor(Number(req.query.limit) || 20)))
 
     const params: Record<string, string | number | undefined> = {
       select: '*',
@@ -104,7 +111,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       params.page_name = `ilike.*${q}*`
     }
 
-    const { data } = await sbFetch<BrandViewRow[]>('v_brand_intelligence', { params })
+    const { data, count } = await sbFetch<BrandViewRow[]>('v_brand_intelligence', {
+      params,
+      prefer: 'count=exact',
+    })
     const items = (data ?? []).map((b) => ({
       page_id: b.page_id,
       name: b.page_name,
@@ -121,8 +131,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       momentum: b.active_ads_count >= 5 || b.max_variants >= 4 ? 'Scaling' : 'Steady',
     }))
 
-    setCorsAndCache(res, 60)
-    return res.status(200).json({ items, total: items.length })
+    const total = count ?? items.length
+    return res.status(200).json({
+      items,
+      total,
+      preview_limited: !isOwner && total > items.length,
+    })
   } catch (err) {
     return sendServerError(res, 'brands', err)
   }
