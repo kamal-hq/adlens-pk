@@ -52,7 +52,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         prefer: 'count=exact',
       }),
       sbFetch<Array<{ snapshot_date: string; tracked_ads: number; active_ads: number }>>('v_daily_volume', {
-        params: { select: 'snapshot_date,tracked_ads,active_ads', order: 'snapshot_date.asc', limit: 60 },
+        params: { select: 'snapshot_date,tracked_ads,active_ads', order: 'snapshot_date.desc', limit: 60 },
       }),
     ])
 
@@ -92,7 +92,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       acceptance_rate_pct: acceptanceRate,
       last_run: runList[0] ?? null,
       recent_runs: runList,
-      daily_growth: dailyVol ?? [],
+      daily_growth: [...(dailyVol ?? [])].reverse(),
       rejection_breakdown: rejectionBreakdown,
     })
   } catch (err) {

@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
+import { sbFetchAll, setCorsAndCache } from './_lib/supabase.js'
 import {
   checkPricePosition,
   computePriceBandBreakdown,
@@ -47,10 +47,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         select: 'price_pkr',
         price_pkr: 'not.is.null',
         industry: `eq.${industry}`,
-        limit: 2000,
       }
 
-      const { data } = await sbFetch<Array<{ price_pkr: number }>>('ads', { params })
+      const { data } = await sbFetchAll<{ price_pkr: number }>('ads', { params }, 5000)
       const prices = (data ?? []).map((r) => r.price_pkr).filter((p) => p > 0)
       return res.status(200).json(checkPricePosition(pricePkr, prices))
     }
@@ -65,10 +64,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const params: Record<string, string | number> = {
       select: 'days_active,has_cod,has_whatsapp,has_free_delivery,hook_type,media_type,price_pkr',
       industry: `eq.${industry}`,
-      limit: 2000,
     }
 
-    const { data } = await sbFetch<PatternAdRow[]>('ads', { params })
+    const { data } = await sbFetchAll<PatternAdRow>('ads', { params }, 5000)
     const allAds = data ?? []
     const withDays = allAds.filter((a) => a.days_active !== null)
     const survivors = withDays.filter((a) => (a.days_active ?? 0) >= minDays)

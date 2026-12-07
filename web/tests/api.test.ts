@@ -135,7 +135,7 @@ function withMockEnvAndFetch(
     for (const k of keys) prevEnv[k] = process.env[k]
 
     process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://mock.supabase.co'
-    process.env.SUPABASE_URL = undefined
+    delete process.env.SUPABASE_URL
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon_test_key'
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'svc_test_key'
     process.env.GEMINI_API_KEY = ''
@@ -191,8 +191,8 @@ test('View 1 (Pulse): uses anon key only and aggregates KPIs cleanly', withMockE
   {},
   (call) => {
     if (call.url.includes('/rest/v1/ads')) return jsonResponse([SAMPLE_AD])
-    if (call.url.includes('/rest/v1/ad_snapshots')) {
-      return jsonResponse([{ snapshot_date: '2026-11-27', is_active: true, collation_count: 6 }])
+    if (call.url.includes('/rest/v1/v_daily_volume')) {
+      return jsonResponse([{ snapshot_date: '2026-11-27', tracked_ads: 1, active_ads: 1 }])
     }
     if (call.url.includes('/rest/v1/scrape_runs')) {
       return jsonResponse([{ started_at: '2026-11-28T01:00:00Z', finished_at: '2026-11-28T01:02:00Z', status: 'success', accepted_count: 50 }])
@@ -997,5 +997,89 @@ test('Auth (Lab): guest blocked from custom focus_note and force_refresh with 40
     )
     assert.equal(guestCached.statusCode, 200)
     assert.equal(guestCached.body.cached, true)
+  },
+))
+
+// ---------------------------------------------------------------------------
+// 11. PostgREST >1,000-Row Pagination & Longitudinal v_daily_volume Range Tests
+// ---------------------------------------------------------------------------
+test('View 1 (Pulse): paginates ads past 1,000 rows and returns latest 7D vs 30D from v_daily_volume', withMockEnvAndFetch(
+  {},
+  (call) => {
+    const parsedUrl = new URL(call.url)
+    if (call.url.includes('/rest/v1/ads')) {
+      const offset = Number(parsedUrl.searchParams.get('offset') || '0')
+      if (offset === 0) {
+        return jsonResponse(Array.from({ length: 1000 }, (_, i) => ({
+          ...SAMPLE_AD,
+          ad_archive_id: String(100000 + i),
+          page_id: String(200000 + (i % 50)),
+        })))
+      }
+      return jsonResponse(Array.from({ length: 8 }, (_, i) => ({
+        ...SAMPLE_AD,
+        ad_archive_id: String(200000 + i),
+        page_id: '299999',
+      })))
+    }
+    if (call.url.includes('/rest/v1/v_daily_volume')) {
+      assert.equal(parsedUrl.searchParams.get('order'), 'snapshot_date.desc')
+      const lim = Number(parsedUrl.searchParams.get('limit') || '30')
+      const allDaysDesc = Array.from({ length: 15 }, (_, idx) => {
+        const day = 15 - idx
+        return {
+          snapshot_date: `2026-12-${String(day).padStart(2, '0')}`,
+          tracked_ads: 900 + day * 10,
+          active_ads: 850 + day * 10,
+        }
+      })
+      return jsonResponse(allDaysDesc.slice(0, lim))
+    }
+    return jsonResponse([{ started_at: '2026-12-06T22:41:00Z', finished_at: '2026-12-06T22:43:00Z', status: 'success', accepted_count: 280 }])
+  },
+  async () => {
+    const out7 = makeRes()
+    await pulseHandler(makeReq({ query: { days: '7' } }), out7.res)
+    assert.equal(out7.statusCode, 200)
+    assert.equal((out7.body.kpis as Record<string, number>).total_ads, 1008)
+    assert.equal((out7.body.kpis as Record<string, number>).active_ads, 1008)
+    const ts7 = out7.body.timeseries as Array<{ date: string }>
+    assert.equal(ts7.length, 7)
+    assert.equal(ts7[0].date, '2026-12-09')
+    assert.equal(ts7[6].date, '2026-12-15')
+
+    const out30 = makeRes()
+    await pulseHandler(makeReq({ query: { days: '30' } }), out30.res)
+    assert.equal(out30.statusCode, 200)
+    const ts30 = out30.body.timeseries as Array<{ date: string }>
+    assert.equal(ts30.length, 15)
+    assert.equal(ts30[0].date, '2026-12-01')
+    assert.equal(ts30[14].date, '2026-12-15')
+  },
+))
+
+test('View 6 (Pipeline): queries v_daily_volume desc and restores chronological ascending order', withMockEnvAndFetch(
+  {},
+  (call) => {
+    const parsedUrl = new URL(call.url)
+    if (call.url.includes('/rest/v1/scrape_runs')) return jsonResponse([])
+    if (call.url.includes('/rest/v1/ads')) return jsonResponse([{ ad_archive_id: '1' }], 200, { 'content-range': '0-0/1008' })
+    if (call.url.includes('/rest/v1/v_daily_volume')) {
+      assert.equal(parsedUrl.searchParams.get('order'), 'snapshot_date.desc')
+      return jsonResponse([
+        { snapshot_date: '2026-12-07', tracked_ads: 1008, active_ads: 1008 },
+        { snapshot_date: '2026-12-06', tracked_ads: 900, active_ads: 900 },
+      ])
+    }
+    return jsonResponse([])
+  },
+  async () => {
+    const out = makeRes()
+    await pipelineHandler(makeReq({}), out.res)
+    assert.equal(out.statusCode, 200)
+    assert.equal(out.body.total_clean_ads, 1008)
+    const growth = out.body.daily_growth as Array<{ snapshot_date: string }>
+    assert.equal(growth[0].snapshot_date, '2026-12-06')
+    assert.equal(growth[1].snapshot_date, '2026-12-07')
   },
 ))

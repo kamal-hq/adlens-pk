@@ -72,6 +72,39 @@ export async function sbFetch<T = unknown>(
   return { data, count }
 }
 
+/**
+ * Fetch past Supabase PostgREST's 1,000-row default response cap cleanly via offset pagination.
+ */
+export async function sbFetchAll<T = unknown>(
+  path: string,
+  options: SupabaseQueryOptions = {},
+  maxRows = 10000,
+): Promise<{ data: T[] }> {
+  const pageSize = 1000
+  const all: T[] = []
+  let offset = 0
+
+  while (all.length < maxRows) {
+    const batchLimit = Math.min(pageSize, maxRows - all.length)
+    const { data } = await sbFetch<T[]>(path, {
+      ...options,
+      params: {
+        ...(options.params ?? {}),
+        limit: batchLimit,
+        offset,
+      },
+    })
+    const chunk = Array.isArray(data) ? data : []
+    all.push(...chunk)
+    if (chunk.length < batchLimit) {
+      break
+    }
+    offset += chunk.length
+  }
+
+  return { data: all.slice(0, maxRows) }
+}
+
 export function setCorsAndCache(
   res: { setHeader: (k: string, v: string) => void },
   maxAgeSec = 60,

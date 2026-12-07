@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { GoogleGenAI, Type } from '@google/genai'
-import { sbFetch } from './_lib/supabase.js'
+import { sbFetch, sbFetchAll } from './_lib/supabase.js'
 import { isOwnerAuthenticated } from './_lib/auth.js'
 import {
   computePercentileValue,
@@ -80,13 +80,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const industry = validateAllowlist(body.industry, ALLOWED_INDUSTRIES) || 'fashion'
 
     // Load live industry ads from Supabase to ground BOTH Grader and Playbook
-    const { data: rows } = await sbFetch<LabAdRow[]>('ads', {
-      params: {
-        select: 'ad_copy,days_active,has_cod,has_whatsapp,price_pkr,hook_type,language',
-        industry: `eq.${industry}`,
-        limit: 1000,
+    const { data: rows } = await sbFetchAll<LabAdRow>(
+      'ads',
+      {
+        params: {
+          select: 'ad_copy,days_active,has_cod,has_whatsapp,price_pkr,hook_type,language',
+          industry: `eq.${industry}`,
+        },
       },
-    })
+      5000,
+    )
     const ads = rows ?? []
     const total = ads.length
     const survivors = ads.filter((a) => (a.days_active ?? 0) >= 30)

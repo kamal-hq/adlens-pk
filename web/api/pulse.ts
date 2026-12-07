@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { sbFetch, setCorsAndCache } from './_lib/supabase.js'
+import { sbFetch, sbFetchAll, setCorsAndCache } from './_lib/supabase.js'
 import { getMonogram, HOOK_LABELS, INDUSTRY_LABELS } from './_lib/analytics.js'
 import { ALLOWED_INDUSTRIES, sendServerError, validateAllowlist } from './_lib/validation.js'
 
@@ -20,10 +20,10 @@ interface AdRow {
   first_seen_at: string
 }
 
-interface SnapshotRow {
+interface DailyVolumeRow {
   snapshot_date: string
-  is_active: boolean
-  collation_count: number
+  tracked_ads: number
+  active_ads: number
 }
 
 interface ScrapeRunRow {
@@ -44,19 +44,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const adParams: Record<string, string | number> = {
       select: 'ad_archive_id,page_id,page_name,industry,is_active,days_active,collation_count,has_cod,has_whatsapp,price_pkr,language,hook_type,season_tag,first_seen_at',
-      limit: 2000,
     }
     if (industry) {
       adParams.industry = `eq.${industry}`
     }
 
-    const [{ data: ads }, { data: snapshots }, { data: recentRuns }] = await Promise.all([
-      sbFetch<AdRow[]>('ads', { params: adParams }),
-      sbFetch<SnapshotRow[]>('ad_snapshots', {
+    const [{ data: ads }, { data: dailyRows }, { data: recentRuns }] = await Promise.all([
+      sbFetchAll<AdRow>('ads', { params: adParams }, 10000),
+      sbFetch<DailyVolumeRow[]>('v_daily_volume', {
         params: {
-          select: 'snapshot_date,is_active,collation_count',
-          order: 'snapshot_date.asc',
-          limit: 5000,
+          select: 'snapshot_date,tracked_ads,active_ads',
+          order: 'snapshot_date.desc',
+          limit: days,
         },
       }),
       sbFetch<ScrapeRunRow[]>('scrape_runs', {
@@ -146,15 +145,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         initials: getMonogram(b.name),
       }))
 
-    // Daily timeseries from ad_snapshots
-    const byDate: Record<string, { date: string; active: number; total: number }> = {}
-    for (const s of snapshots ?? []) {
-      const bucket = byDate[s.snapshot_date] ?? { date: s.snapshot_date, active: 0, total: 0 }
-      bucket.total += 1
-      if (s.is_active) bucket.active += 1
-      byDate[s.snapshot_date] = bucket
-    }
-    const timeseries = Object.values(byDate).sort((a, b) => a.date.localeCompare(b.date)).slice(-days)
+    // Daily longitudinal volume from v_daily_volume (descending limit -> chronological ascending)
+    const timeseries = [...(dailyRows ?? [])]
+      .reverse()
+      .map((d) => ({
+        date: d.snapshot_date,
+        active: Number(d.active_ads ?? 0),
+        total: Number(d.tracked_ads ?? 0),
+      }))
 
     // Active season tag (mode of rows or current calendar)
     const seasonCounts: Record<string, number> = {}
