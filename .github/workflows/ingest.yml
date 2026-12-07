@@ -2,8 +2,8 @@ name: AdLens PK Scheduled Ad Ingestion
 
 on:
   schedule:
-    # Run every 8 hours (01:00, 09:00, 17:00 UTC) — keeps Supabase warm & grows DB continuously
-    - cron: "0 1,9,17 * * *"
+    # Run every 8 hours off :00/:30 peak (02:23, 10:23, 18:23 UTC = 07:23 AM, 03:23 PM, 11:23 PM PKT)
+    - cron: "23 2,10,18 * * *"
   workflow_dispatch:
     inputs:
       industries:
