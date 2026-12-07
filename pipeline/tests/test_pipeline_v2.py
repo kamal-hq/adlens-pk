@@ -201,25 +201,32 @@ def test_language_industry_and_hijri_season_tagger():
 
 
 def test_rotated_seeds_cover_all_queries_without_duplicates():
-    from pipeline.config import INDUSTRY_SEARCH_SEEDS
+    from pipeline.config import CANONICAL_INDUSTRIES, INDUSTRY_SEARCH_SEEDS
 
-    # Fashion has 6 seeds -> 3 slots x 2 queries cover all 6 uniquely
-    fashion_batches = [select_rotated_seeds("fashion", 2, seed_slot=s) for s in range(3)]
+    total_seeds = sum(len(INDUSTRY_SEARCH_SEEDS[ind]) for ind in CANONICAL_INDUSTRIES)
+    assert total_seeds >= 100
+    for ind in CANONICAL_INDUSTRIES:
+        assert len(INDUSTRY_SEARCH_SEEDS[ind]) >= 12
+        assert len(set(INDUSTRY_SEARCH_SEEDS[ind])) == len(INDUSTRY_SEARCH_SEEDS[ind])
+
+    # Fashion has 14 seeds -> 7 slots x 2 queries cover all 14 uniquely in Pass 0
+    fashion_batches = [select_rotated_seeds("fashion", 2, seed_slot=s) for s in range(7)]
     assert all(len(b) == 2 and len(set(b)) == 2 for b in fashion_batches)
     assert {q for b in fashion_batches for q in b} == set(INDUSTRY_SEARCH_SEEDS["fashion"])
 
-    # Electronics has 5 seeds -> 3 consecutive slots cover all 5 without duplicates in any batch
-    elec_batches = [select_rotated_seeds("electronics", 2, seed_slot=s) for s in range(3)]
-    assert all(len(b) == 2 and len(set(b)) == 2 for b in elec_batches)
-    assert {q for b in elec_batches for q in b} == set(INDUSTRY_SEARCH_SEEDS["electronics"])
+    # Cycle 1..3 produce modified non-duplicate Pakistani queries across subsequent passes
+    cycle0 = set(select_rotated_seeds("fashion", 2, seed_slot=0))
+    cycle1 = set(select_rotated_seeds("fashion", 2, seed_slot=7))
+    cycle2 = set(select_rotated_seeds("fashion", 2, seed_slot=14))
+    cycle3 = set(select_rotated_seeds("fashion", 2, seed_slot=21))
+    assert cycle0 != cycle1 and cycle1 != cycle2 and cycle2 != cycle3
+    assert "lawn sale Pakistan COD" in cycle1
+    assert any(q.endswith("Karachi") for q in cycle2)
+    assert any(q.endswith("Lahore") for q in cycle3)
 
-    # Timestamps 8 hours apart (01:00, 09:00, 17:00 UTC) cycle through consecutive slots
+    # Timestamps 8 hours apart (01:00, 09:00, 17:00 UTC) advance monotonically across slots
     t0 = datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc)
     t1 = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
     t2 = datetime(2026, 12, 5, 17, 0, tzinfo=timezone.utc)
-    day_seen = {
-        q
-        for ts in (t0, t1, t2)
-        for q in select_rotated_seeds("fashion", 2, now=ts)
-    }
-    assert day_seen == set(INDUSTRY_SEARCH_SEEDS["fashion"])
+    three_runs = [select_rotated_seeds("electronics", 2, now=ts) for ts in (t0, t1, t2)]
+    assert len({q for batch in three_runs for q in batch}) == 6

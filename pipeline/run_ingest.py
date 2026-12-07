@@ -63,13 +63,34 @@ def _print_quality_scorecard(
     print("=" * 68 + "\n")
 
 
+_MAJOR_PK_CITIES = ("karachi", "lahore", "islamabad", "rawalpindi", "multan")
+
+
+def _apply_cycle_modifier(query: str, industry: IndustrySlug, cycle_idx: int) -> str:
+    """Append a non-redundant Pakistan commercial/city modifier across multi-day passes."""
+    q_low = query.lower()
+    if cycle_idx == 1:
+        if industry in ("real_estate", "education"):
+            if not any(c in q_low for c in _MAJOR_PK_CITIES):
+                return f"{query} Islamabad"
+        elif "cod" not in q_low and "cash on delivery" not in q_low and "installment" not in q_low:
+            return f"{query} COD"
+    elif cycle_idx == 2:
+        if not any(c in q_low for c in _MAJOR_PK_CITIES):
+            return f"{query} Karachi"
+    elif cycle_idx == 3:
+        if not any(c in q_low for c in _MAJOR_PK_CITIES):
+            return f"{query} Lahore"
+    return query
+
+
 def select_rotated_seeds(
     industry: IndustrySlug,
     queries_per_industry: int,
     seed_slot: int | None = None,
     now: datetime | None = None,
 ) -> List[str]:
-    """Rotate across all configured Pakistani search seeds every 8 hours."""
+    """Rotate across all configured Pakistani search seeds every 8 hours with multi-cycle modifiers."""
     all_seeds = INDUSTRY_SEARCH_SEEDS.get(industry, [])
     n = len(all_seeds)
     if n == 0 or queries_per_industry <= 0:
@@ -77,8 +98,14 @@ def select_rotated_seeds(
     ref_now = now or datetime.now(timezone.utc)
     slot = seed_slot if seed_slot is not None else int(ref_now.timestamp() // (8 * 3600))
     take = min(queries_per_industry, n)
-    start = (slot * take) % n
-    return [all_seeds[(start + i) % n] for i in range(take)]
+    slots_per_pass = max(1, (n + take - 1) // take)
+    cycle_idx = (slot // slots_per_pass) % 4
+    pass_slot = slot % slots_per_pass
+    start = (pass_slot * take) % n
+    return [
+        _apply_cycle_modifier(all_seeds[(start + i) % n], industry, cycle_idx)
+        for i in range(take)
+    ]
 
 
 async def run_ingestion(
